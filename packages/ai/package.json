@@ -69,6 +69,11 @@
       "types": "./dist/esm/authorizers/fga/index.d.ts",
       "import": "./dist/esm/authorizers/fga/index.js",
       "require": "./dist/cjs/authorizers/fga/index.js"
+    },
+    "./WorkloadFederation": {
+      "types": "./dist/esm/workload-federation/index.d.ts",
+      "import": "./dist/esm/workload-federation/index.js",
+      "require": "./dist/cjs/workload-federation/index.js"
     }
   },
   "license": "Apache-2.0",
