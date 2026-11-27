@@ -239,6 +239,19 @@ export class WorkloadFederation {
     }
 
     if (status === 429 || status >= 500) {
+      const retryAfterMs = parseRetryAfter(retryAfter) ?? RETRY_BACKOFF_MS;
+
+      // A long Retry-After is not waited for: RATE_LIMITED is raised right away, for a 5xx too.
+      if (retryAfterMs > MAX_RETRY_AFTER_MS) {
+        return {
+          ok: false,
+          error: new WorkloadFederationError(
+            "RATE_LIMITED",
+            `Auth0 asked to retry the token request after ${Math.ceil(retryAfterMs / 1000)}s (status ${status}), which is longer than the SDK waits.`,
+          ),
+        };
+      }
+
       const error =
         status === 429
           ? new WorkloadFederationError(
@@ -249,12 +262,7 @@ export class WorkloadFederation {
               "NETWORK",
               `Auth0 answered the token request with status ${status}.`,
             );
-
-      const retryAfterMs = parseRetryAfter(retryAfter) ?? RETRY_BACKOFF_MS;
-      // A long Retry-After is not waited for: the error is raised right away.
-      return retryAfterMs > MAX_RETRY_AFTER_MS
-        ? { ok: false, error }
-        : { ok: false, error, retryAfterMs };
+      return { ok: false, error, retryAfterMs };
     }
 
     return {

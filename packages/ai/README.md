@@ -142,7 +142,7 @@ The tenant must be set up with the Management API before the SDK can get a token
    }
    ```
 
-The Management API token needs the `create:workload_identity_issuers`, `create:clients`, `create:client_credentials` and `create:client_grants` scopes. `create:client_credentials` is required even though the client has no credentials.
+The Management API token needs the `create:workload_identity_issuers`, `create:clients`, `create:client_credentials` and `create:client_grants` scopes. `create:client_credentials` is required even though the client has no credentials, and changing the client's Workload Federation settings later needs `update:client_credentials`.
 
 ### Errors
 
@@ -178,6 +178,7 @@ A blank `audience`, a negative `expiryBuffer` or a `timeout` of zero or less thr
 
 - **Custom domains.** When `domain` is a custom domain, the platform token must be minted for `https://<custom domain>/`. A token minted for the tenant domain is rejected on a custom domain, and the reverse. Always use `tokenAudience` instead of hardcoding it.
 - **Key ID.** When the issuer publishes more than two keys for the token's algorithm, the platform token must carry a `kid`.
+- **Subject.** The platform token must carry its own `sub` claim, even when the issuer maps another claim to `subject`.
 - **Lifetime.** An access token from Workload Federation lives at most one hour.
 - **Same token.** Two exchanges in the same second can return the same access token, even with `forceRefresh`.
 
