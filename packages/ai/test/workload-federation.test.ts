@@ -377,6 +377,20 @@ describe("WorkloadFederation", () => {
       expect(httpClient).toHaveBeenCalledTimes(1);
     });
 
+    it("throws RATE_LIMITED right away when a 5xx asks to wait more than 10 seconds", async () => {
+      httpClient.mockResolvedValue(
+        jsonResponse(503, {}, { "Retry-After": "30" }),
+      );
+
+      const err = await getError(
+        create().getAccessToken({ audience: AUDIENCE }),
+      );
+
+      expect(err.code).toBe("RATE_LIMITED");
+      expect(err.message).toContain("after 30s (status 503)");
+      expect(httpClient).toHaveBeenCalledTimes(1);
+    });
+
     it("waits 0.5 seconds before retrying when there is no Retry-After", async () => {
       httpClient.mockImplementation(async () => jsonResponse(500, {}));
       const startedAt = Date.now();
