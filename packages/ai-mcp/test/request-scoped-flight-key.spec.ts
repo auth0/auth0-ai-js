@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiClient, OnBehalfOfTokenResult, VerifiedToken } from '@auth0/auth0-api-js';
+import type { ApiClient, CachedToken, OnBehalfOfTokenResult, TokenStore, VerifiedToken } from '@auth0/auth0-api-js';
 import { createRequestScopedClient } from '../src/request-scoped-client.js';
 import type { ExchangeIdentity } from '../src/request-scoped-client.js';
 import { SingleFlight } from '../src/single-flight.js';
-import type { Principal } from '../src/types.js';
+import type { ConnectionTokenResult, Principal } from '../src/types.js';
 
 const DOWNSTREAM = 'https://downstream.example.com/resource';
 
@@ -134,5 +134,69 @@ describe('single flight key: callers whose claims cannot be keyed', () => {
     ]);
 
     expect(state.exchanges).toBe(2);
+  });
+});
+
+describe('Token Vault flight key: callers whose claims cannot be keyed', () => {
+  /** A core client double for Token Vault requests, slow enough for calls to overlap. */
+  function stubConnectionClient() {
+    const state = { requests: 0 };
+    const apiClient = {
+      async getAccessTokenForConnection(): Promise<ConnectionTokenResult> {
+        const n = ++state.requests;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { accessToken: `provider-${n}`, expiresAt: Math.floor(Date.now() / 1000) + 3600 } as ConnectionTokenResult;
+      },
+    } as unknown as ApiClient;
+    return { apiClient, state };
+  }
+
+  const store: TokenStore = {
+    get: async (): Promise<CachedToken | undefined> => undefined,
+    set: async () => {},
+    delete: async () => {},
+  };
+
+  function connectionCaller(
+    apiClient: ApiClient,
+    connectionFlights: SingleFlight<ConnectionTokenResult>,
+    claims: Record<string, unknown>
+  ) {
+    const verified: VerifiedToken = { accessToken: 'the-access-token', claims: claims as VerifiedToken['claims'] };
+    return createRequestScopedClient({
+      apiClient,
+      tokenStore: store,
+      principal: PRINCIPAL,
+      verified,
+      exchanges: new SingleFlight<OnBehalfOfTokenResult>(),
+      connectionFlights,
+      exchangeIdentity: IDENTITY,
+    });
+  }
+
+  async function requestsFor(left: Record<string, unknown>, right: Record<string, unknown>): Promise<number> {
+    const { apiClient, state } = stubConnectionClient();
+    const flights = new SingleFlight<ConnectionTokenResult>();
+    await Promise.all([
+      connectionCaller(apiClient, flights, left).getTokenForConnection({ connection: 'github' }),
+      connectionCaller(apiClient, flights, right).getTokenForConnection({ connection: 'github' }),
+    ]);
+    return state.requests;
+  }
+
+  it('shares one request between callers with identical string claims (control)', async () => {
+    expect(await requestsFor(BASE_CLAIMS, { ...BASE_CLAIMS })).toBe(1);
+  });
+
+  it.each(KEYED_CLAIMS)('never shares a request when %s is not a string', async (name) => {
+    for (const value of [42, true, null, ['x'], { x: 1 }]) {
+      const claims = { ...BASE_CLAIMS, [name]: value };
+      expect(await requestsFor(claims, { ...claims })).toBe(2);
+    }
+  });
+
+  it('never shares a request for a caller without a sub', async () => {
+    const claims = without(BASE_CLAIMS, 'sub');
+    expect(await requestsFor(claims, { ...claims })).toBe(2);
   });
 });

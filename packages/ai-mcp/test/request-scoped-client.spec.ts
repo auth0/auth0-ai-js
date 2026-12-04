@@ -147,7 +147,7 @@ describe('request-scoped client: getTokenOnBehalfOf', () => {
     expect(tenant.state.exchangeCount).toBe(2);
   });
 
-  it('treats a failing store behind the encrypted wrapper as a miss, and the wrapper says so once', async () => {
+  it('treats a failing store behind the encrypted wrapper as a miss, and the wrapper and the client each say so once', async () => {
     useTenant();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -169,9 +169,13 @@ describe('request-scoped client: getTokenOnBehalfOf', () => {
       await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM, scope: 'read:a' });
 
       expect(tenant.state.exchangeCount).toBe(2);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toContain('underlying store');
-      expect(String(warn.mock.calls[0]![0])).not.toContain('backend down');
+      // One line from the encrypted store, and one per kind (read, write) from the client.
+      const lines = warn.mock.calls.map((call) => String(call[0]));
+      expect(lines).toHaveLength(3);
+      expect(lines.filter((line) => line.includes('underlying store'))).toHaveLength(1);
+      expect(lines.filter((line) => /failed on a read/.test(line))).toHaveLength(1);
+      expect(lines.filter((line) => /failed on a write/.test(line))).toHaveLength(1);
+      for (const line of lines) expect(line).not.toContain('backend down');
     } finally {
       warn.mockRestore();
     }
@@ -366,32 +370,6 @@ describe('request-scoped client: other operations', () => {
     expect(tenant.state.clientCredentialsCount).toBe(1);
   });
 
-  it('does not cache client credentials or connection tokens, even with a store configured', async () => {
-    useTenant();
-    const store = new TestStore();
-    const client = makeClient({ tokenStore: store });
-    const scoped = client.withToken(await caller(client));
-
-    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
-    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
-    expect(tenant.state.clientCredentialsCount).toBe(2);
-
-    let connectionRequests = 0;
-    server.use(
-      http.post(tenant.tokenEndpoint, async ({ request }) => {
-        const params = Object.fromEntries(new URLSearchParams(await request.text()));
-        if (!params['requested_token_type']) return undefined;
-        connectionRequests++;
-        return HttpResponse.json({ access_token: 'connection-token', expires_in: 3600, token_type: 'Bearer' });
-      })
-    );
-    await scoped.getTokenForConnection({ connection: 'github' });
-    await scoped.getTokenForConnection({ connection: 'github' });
-    expect(connectionRequests).toBe(2);
-
-    expect(store.entries.size).toBe(0);
-  });
-
   it('falls back to the requested scopes for client credentials when the response has none', async () => {
     useTenant(scopeMode.absent);
     const client = makeClient();
@@ -446,7 +424,7 @@ describe('request-scoped client: other operations', () => {
     expect(result.grantedScopes).toEqual([]);
   });
 
-  it('requests a connection token with the caller token and is not cached', async () => {
+  it('requests a connection token with the caller token and keeps login hints apart', async () => {
     useTenant();
     const seen: Record<string, string>[] = [];
     server.use(
