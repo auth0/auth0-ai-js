@@ -105,7 +105,7 @@ The index is a hint kept next to the data, not an authority. The package conside
 
 - Both modes cache a token under the scopes Auth0 granted it, including a token whose grant came back narrower than the request. The caller that asked for more still gets `DownscopedTokenError`. See [On Behalf Of](./OnBehalfOf.md#narrowed-grants).
 - A token within 30 seconds of its expiry counts as a miss, and a freshly issued token that expires within 30 seconds is not stored. This holds for all three kinds.
-- Store failures never fail a tool call. A read that throws counts as a miss, and the package ignores a write that throws, so the freshly exchanged token is still returned. A store outage costs extra exchanges. The encrypted store reports such failures once, as described below.
+- Store failures never fail a tool call. A read that throws counts as a miss, and the package ignores a write that throws, so the freshly exchanged token is still returned. A store outage costs extra exchanges. The client writes one `console.warn` line the first time a read fails and one the first time a write fails, for all three kinds of token. The line holds fixed text only. With the encrypted store, a failure of the inner store is also reported by the encrypted store, as described below, so one failure can produce two lines.
 - The package never deletes entries. Your store must expire them, using each value's `expiresAt`. For an index, expire the whole index key and push its expiry out to the latest member's `expiresAt` on every add.
 
 ## Encrypted store

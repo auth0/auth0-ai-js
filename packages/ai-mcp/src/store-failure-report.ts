@@ -1,18 +1,25 @@
-import type { CachedToken, TokenStore } from '@auth0/auth0-api-js';
+import type { CachedToken, IndexedTokenStore, TokenIndexMember, TokenStore } from '@auth0/auth0-api-js';
 import { warn } from './diagnostics.js';
 
 const READ_FAILED =
-  'The token store failed on a read for a client credentials or connection token. The read is treated as a cache miss. Further failures like this are not logged again by this client.';
+  'The token store failed on a read. The read is treated as a cache miss. Further failures like this are not logged again by this client.';
 const WRITE_FAILED =
-  'The token store failed on a write for a client credentials or connection token. The token is still returned and is not cached. Further failures like this are not logged again by this client.';
+  'The token store failed on a write. The token is still returned and is not cached. Further failures like this are not logged again by this client.';
+
+function isIndexed(store: TokenStore): store is IndexedTokenStore {
+  const candidate = store as Partial<IndexedTokenStore>;
+  return typeof candidate.addIndexMember === 'function' && typeof candidate.listIndexMembers === 'function';
+}
 
 /**
  * Wraps a store so a failing call is reported once per kind (read or write) with fixed text,
  * then rethrown unchanged. The core client treats a failed read as a cache miss and a failed
  * write as nothing to cache and logs nothing itself.
  *
- * The wrapper exposes only the three plain store methods and passes keys and values through
- * untouched. The text never contains a key, a token or text taken from the error.
+ * The wrapper exposes the three plain store methods, plus the two index methods when the
+ * store has them, so `'non_strict'` scope matching still finds an indexed store. Keys and
+ * values pass through untouched. The text never contains a key, a token or text taken from
+ * the error.
  */
 export function withFailureReport(store: TokenStore): TokenStore {
   const reported = new Set<'read' | 'write'>();
@@ -21,30 +28,26 @@ export function withFailureReport(store: TokenStore): TokenStore {
     reported.add(kind);
     warn(kind === 'read' ? READ_FAILED : WRITE_FAILED);
   };
-  return {
-    async get(key: string): Promise<CachedToken | undefined> {
-      try {
-        return await store.get(key);
-      } catch (error) {
-        report('read');
-        throw error;
-      }
-    },
-    async set(key: string, value: CachedToken): Promise<void> {
-      try {
-        await store.set(key, value);
-      } catch (error) {
-        report('write');
-        throw error;
-      }
-    },
-    async delete(key: string): Promise<void> {
-      try {
-        await store.delete(key);
-      } catch (error) {
-        report('write');
-        throw error;
-      }
-    },
+  const guard = async <T>(kind: 'read' | 'write', call: () => Promise<T>): Promise<T> => {
+    try {
+      return await call();
+    } catch (error) {
+      report(kind);
+      throw error;
+    }
   };
+  const plain: TokenStore = {
+    get: (key: string): Promise<CachedToken | undefined> => guard('read', () => store.get(key)),
+    set: (key: string, value: CachedToken): Promise<void> => guard('write', () => store.set(key, value)),
+    delete: (key: string): Promise<void> => guard('write', () => store.delete(key)),
+  };
+  if (!isIndexed(store)) return plain;
+  const indexed: IndexedTokenStore = {
+    ...plain,
+    addIndexMember: (indexKey: string, member: TokenIndexMember): Promise<void> =>
+      guard('write', () => store.addIndexMember(indexKey, member)),
+    listIndexMembers: (indexKey: string): Promise<TokenIndexMember[]> =>
+      guard('read', () => store.listIndexMembers(indexKey)),
+  };
+  return indexed;
 }

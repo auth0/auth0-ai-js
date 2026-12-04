@@ -178,8 +178,8 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   const exchanges = new SingleFlight<OnBehalfOfTokenResult>();
   const clientCredentialsFlights = new SingleFlight<TokenSet>();
   const connectionFlights = new SingleFlight<ConnectionTokenResult>();
-  // What the core client caches client credentials and Token Vault tokens in. It is the caller's
-  // store behind a thin layer that reports a failing store once per kind. The core client
+  // What the core client caches all three kinds of token in. It is the caller's store behind a
+  // thin layer that reports a failing store once per kind and keeps its index methods. The core client
   // treats a failed read as a miss and a failed write as nothing to cache.
   const cacheStore = tokenStore === undefined ? undefined : withFailureReport(tokenStore);
   const exchangeIdentity = {

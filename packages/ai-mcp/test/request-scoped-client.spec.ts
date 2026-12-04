@@ -147,7 +147,7 @@ describe('request-scoped client: getTokenOnBehalfOf', () => {
     expect(tenant.state.exchangeCount).toBe(2);
   });
 
-  it('treats a failing store behind the encrypted wrapper as a miss, and the wrapper says so once', async () => {
+  it('treats a failing store behind the encrypted wrapper as a miss, and the wrapper and the client each say so once', async () => {
     useTenant();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -169,9 +169,13 @@ describe('request-scoped client: getTokenOnBehalfOf', () => {
       await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM, scope: 'read:a' });
 
       expect(tenant.state.exchangeCount).toBe(2);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toContain('underlying store');
-      expect(String(warn.mock.calls[0]![0])).not.toContain('backend down');
+      // One line from the encrypted store, and one per kind (read, write) from the client.
+      const lines = warn.mock.calls.map((call) => String(call[0]));
+      expect(lines).toHaveLength(3);
+      expect(lines.filter((line) => line.includes('underlying store'))).toHaveLength(1);
+      expect(lines.filter((line) => /failed on a read/.test(line))).toHaveLength(1);
+      expect(lines.filter((line) => /failed on a write/.test(line))).toHaveLength(1);
+      for (const line of lines) expect(line).not.toContain('backend down');
     } finally {
       warn.mockRestore();
     }

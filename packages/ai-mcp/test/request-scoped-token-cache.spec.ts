@@ -11,6 +11,7 @@ import {
 } from '@auth0/auth0-api-js';
 import type { CachedToken, TokenStore } from '@auth0/auth0-api-js';
 import { createMcpClient } from '../src/client.js';
+import { MemoryIndexedTokenStore } from '../src/stores/memory-indexed-store.js';
 import type { McpClient, VerifiedCaller } from '../src/client.js';
 import { UnauthenticatedError } from '../src/errors.js';
 import { sanitizeTokenError } from '../src/request-scoped-client.js';
@@ -185,8 +186,8 @@ describe('client credentials through the core cache (T-6)', () => {
     expect(tenant.state.clientCredentialsCount).toBe(1);
   });
 
-  it('never caches a token with less than 30 seconds left, and rejects it', async () => {
-    useTenant({ expiresIn: 20 });
+  it.each([20, 29, 30])('never caches a token with %i seconds left (30 or less), and rejects it', async (expiresIn) => {
+    useTenant({ expiresIn });
     const store = new Store();
     const client = makeClient({ tokenStore: store });
     const scoped = client.withToken(await caller(client));
@@ -281,6 +282,184 @@ describe('concurrent Token Vault requests that differ', () => {
 
     expect(connectionRequests).toHaveLength(3);
     expect(new Set(results.map((r) => r.accessToken)).size).toBe(3);
+  });
+});
+
+describe('Token Vault key isolation', () => {
+  /** A caller whose token is minted with exactly these claims (no `sub` unless given). */
+  async function rawCaller(client: McpClient, claims: Record<string, unknown>): Promise<VerifiedCaller> {
+    const accessToken = await mintAccessToken(key, {
+      iss: tenant.issuer,
+      aud: AUDIENCE,
+      sub: false,
+      scope: 'openid',
+      claims,
+    });
+    return client.verifyAccessToken({ accessToken });
+  }
+
+  it('never reaches the cache with a caller token without a sub, because verification refuses it', async () => {
+    useTenant();
+    const store = new Store();
+    const client = makeClient({ tokenStore: store });
+    await expect(rawCaller(client, {})).rejects.toBeInstanceOf(UnauthenticatedError);
+    expect(store.entries.size).toBe(0);
+    expect(connectionRequests).toHaveLength(0);
+  });
+
+  it.each([
+    ['sid', 42],
+    ['jti', 7],
+    ['azp', ['a', 'b']],
+    // A non-string org_id is refused at verification, so it never reaches the cache.
+  ])('stores nothing and shares nothing when the %s claim is not a string', async (name, value) => {
+    useTenant();
+    const store = new Store();
+    const client = makeClient({ tokenStore: store });
+    const one = client.withToken(await caller(client, 'user|1', { [name]: value }));
+    const two = client.withToken(await caller(client, 'user|2', { [name]: value }));
+
+    const results = await Promise.all([
+      one.getTokenForConnection({ connection: 'github' }),
+      one.getTokenForConnection({ connection: 'github' }),
+      two.getTokenForConnection({ connection: 'github' }),
+    ]);
+    await one.getTokenForConnection({ connection: 'github' });
+
+    expect(connectionRequests).toHaveLength(4);
+    expect(new Set(results.map((r) => r.accessToken)).size).toBe(3);
+    expect([...store.entries.keys()].filter((k) => k.startsWith('a0.tv.'))).toHaveLength(0);
+  });
+
+  it('keeps two different tokens of one sub apart when neither has sid nor jti', async () => {
+    useTenant();
+    const client = makeClient({ tokenStore: new Store() });
+    const firstCaller = await caller(client, 'user|1', { nonce: 'a' });
+    const first = client.withToken(firstCaller);
+    const second = client.withToken(await caller(client, 'user|1', { nonce: 'b' }));
+
+    const a = await first.getTokenForConnection({ connection: 'github' });
+    const b = await second.getTokenForConnection({ connection: 'github' });
+    expect(connectionRequests).toHaveLength(2);
+    expect(b.accessToken).not.toBe(a.accessToken);
+
+    // The same token is served from the store.
+    expect((await client.withToken(firstCaller).getTokenForConnection({ connection: 'github' })).accessToken).toBe(
+      a.accessToken
+    );
+    expect(connectionRequests).toHaveLength(2);
+  });
+
+  it('shares no flight between two different tokens of one sub without sid or jti', async () => {
+    useTenant();
+    const client = makeClient({ tokenStore: new Store() });
+    const first = client.withToken(await caller(client, 'user|1', { nonce: 'a' }));
+    const second = client.withToken(await caller(client, 'user|1', { nonce: 'b' }));
+
+    const [a, b] = await Promise.all([
+      first.getTokenForConnection({ connection: 'github' }),
+      second.getTokenForConnection({ connection: 'github' }),
+    ]);
+    expect(connectionRequests).toHaveLength(2);
+    expect(b.accessToken).not.toBe(a.accessToken);
+  });
+
+  it.each([
+    ['org_id', 'org_1', 'org_2'],
+    ['azp', 'agent-1', 'agent-2'],
+    ['client_id', 'agent-1', 'agent-2'],
+  ])('keeps callers of one sub and session apart when %s differs', async (name, left, right) => {
+    useTenant();
+    const client = makeClient({ tokenStore: new Store() });
+    const one = client.withToken(await caller(client, 'user|1', { sid: 's', [name]: left }));
+    const two = client.withToken(await caller(client, 'user|1', { sid: 's', [name]: right }));
+
+    const [a, b] = await Promise.all([
+      one.getTokenForConnection({ connection: 'github' }),
+      two.getTokenForConnection({ connection: 'github' }),
+    ]);
+    expect(connectionRequests).toHaveLength(2);
+    expect(b.accessToken).not.toBe(a.accessToken);
+    await one.getTokenForConnection({ connection: 'github' });
+    await two.getTokenForConnection({ connection: 'github' });
+    expect(connectionRequests).toHaveLength(2);
+  });
+
+  it('does not share concurrent requests of one sub with different sessions', async () => {
+    useTenant();
+    const client = makeClient({ tokenStore: new Store() });
+    const one = client.withToken(await caller(client, 'user|1', { sid: 'session-1' }));
+    const two = client.withToken(await caller(client, 'user|1', { sid: 'session-2' }));
+
+    const [a, b] = await Promise.all([
+      one.getTokenForConnection({ connection: 'github' }),
+      two.getTokenForConnection({ connection: 'github' }),
+    ]);
+    expect(connectionRequests).toHaveLength(2);
+    expect(b.accessToken).not.toBe(a.accessToken);
+  });
+});
+
+describe('store failure reports for On Behalf Of', () => {
+  /** The test tenant alone, so On Behalf Of exchanges are counted and scopes are echoed. */
+  const useOboTenant = () => {
+    tenant = createAuth0Handlers({ key });
+    server.use(...tenant.handlers);
+  };
+  const broken = (): TokenStore => ({
+    get: async () => {
+      throw new Error('secret-store-detail');
+    },
+    set: async () => {
+      throw new Error('secret-store-detail');
+    },
+    delete: async () => {
+      throw new Error('secret-store-detail');
+    },
+  });
+
+  it('reports a failing store on the On Behalf Of path too, once per kind', async () => {
+    useOboTenant();
+    const client = makeClient({ tokenStore: broken() });
+    const scoped = client.withToken(await caller(client));
+
+    const one = await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM });
+    await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM });
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM });
+
+    expect(one.accessToken).toBeTruthy();
+    expect(tenant.state.exchangeCount).toBe(2);
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    expect(lines.filter((line) => /failed on a read/.test(line))).toHaveLength(1);
+    expect(lines.filter((line) => /failed on a write/.test(line))).toHaveLength(1);
+    expect(logged()).not.toContain('secret-store-detail');
+    expect(logged()).not.toContain(one.accessToken);
+  });
+
+  it("keeps the index methods, so 'non_strict' still reuses a covering token", async () => {
+    useOboTenant();
+    const client = makeClient({ tokenStore: new MemoryIndexedTokenStore(), scopeMatching: 'non_strict' });
+    const scoped = client.withToken(await caller(client));
+
+    await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM, scope: 'read write' });
+    await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM, scope: 'read' });
+
+    expect(tenant.state.exchangeCount).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('still returns tokens when console.warn itself throws', async () => {
+    useTenant();
+    warn.mockImplementation(() => {
+      throw new Error('reporter failed');
+    });
+    const client = makeClient({ tokenStore: broken() });
+    const scoped = client.withToken(await caller(client));
+
+    expect((await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM })).accessToken).toBeTruthy();
+    expect((await scoped.getClientCredentialsToken({ audience: DOWNSTREAM })).accessToken).toBeTruthy();
+    expect((await scoped.getTokenForConnection({ connection: 'github' })).accessToken).toMatch(/^connection-token-/);
+    expect(warn).toHaveBeenCalled();
   });
 });
 
