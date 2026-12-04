@@ -58,7 +58,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@auth0/auth0-api-js": "^1.7.0",
-    "jose": "^6.0.0"
+    "jose": "^6.1.0"
   },
   "peerDependencies": {
     "@modelcontextprotocol/server": "^2.3.0"
