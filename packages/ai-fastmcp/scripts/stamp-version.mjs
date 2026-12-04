@@ -42,14 +42,31 @@ if (version === "0.0.0") {
   process.exit(0);
 }
 
-targets.forEach((file, index) => {
-  if (!contents[index].includes(PLACEHOLDER)) {
-    console.error(`stamp-version: ${file} does not contain the ${PLACEHOLDER} placeholder.`);
+// Only the `VERSION = "..."` assignment is read and rewritten, never a comment that mentions
+// the placeholder. A file already stamped with this version is left as it is, so running the
+// script again (a second `npm pack`, or `npm pack` followed by `npm publish`) succeeds.
+const ASSIGNMENT = /(\bVERSION\s*=\s*)(["'])([^"'\n]*)\2/g;
+
+const stamped = targets.map((file, index) => {
+  const matches = [...contents[index].matchAll(ASSIGNMENT)];
+  const found = matches.length === 1 ? matches[0][3] : undefined;
+  if (found === version) return undefined;
+  if (found !== PLACEHOLDER) {
+    const detail = matches.length === 1 ? `holds ${JSON.stringify(found)}` : `has ${matches.length} VERSION assignments`;
+    console.error(
+      `stamp-version: ${file} ${detail}, not the ${PLACEHOLDER} placeholder or ${version}. Rebuild before packing.`
+    );
     process.exit(1);
   }
+  return contents[index].replace(ASSIGNMENT, (_, prefix, quote) => `${prefix}${quote}${version}${quote}`);
 });
 
-targets.forEach((file, index) => {
-  writeFileSync(file, contents[index].split(PLACEHOLDER).join(version));
+stamped.forEach((content, index) => {
+  if (content !== undefined) writeFileSync(targets[index], content);
 });
-console.log(`stamp-version: stamped ${version} into ${targets.length} files.`);
+const written = stamped.filter((content) => content !== undefined).length;
+console.log(
+  written === 0
+    ? `stamp-version: ${targets.length} files already carry ${version}.`
+    : `stamp-version: stamped ${version} into ${written} files.`
+);

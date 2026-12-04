@@ -75,6 +75,51 @@ describe("stamp-version script", () => {
     expect(result.stderr).toContain("placeholder");
   });
 
+  it("succeeds on a second run and leaves the stamped files unchanged", () => {
+    const root = fixture("1.2.3");
+    expect(stamp(root).status).toBe(0);
+    const first = ["esm", "cjs"].map((dir) => read(root, dir));
+    const again = stamp(root);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("already carry 1.2.3");
+    expect(["esm", "cjs"].map((dir) => read(root, dir))).toEqual(first);
+  });
+
+  it("stamps only the VERSION assignment, not a comment that mentions the placeholder", () => {
+    const root = fixture("1.2.3");
+    for (const dir of ["esm", "cjs"]) {
+      const file = path.join(root, "dist", dir, "version.js");
+      writeFileSync(file, `/** A local build reports \`${PLACEHOLDER}\`. */\n${readFileSync(file, "utf8")}`);
+    }
+    expect(stamp(root).status).toBe(0);
+    for (const dir of ["esm", "cjs"]) {
+      expect(read(root, dir)).toContain(`reports \`${PLACEHOLDER}\``);
+      expect(read(root, dir)).toContain('VERSION = "1.2.3"');
+    }
+  });
+
+  it("fails when the placeholder appears only in a comment", () => {
+    const root = fixture("1.2.3", { placeholder: false });
+    for (const dir of ["esm", "cjs"]) {
+      const file = path.join(root, "dist", dir, "version.js");
+      writeFileSync(file, `// ${PLACEHOLDER}\n${readFileSync(file, "utf8")}`);
+    }
+    const result = stamp(root);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("placeholder");
+  });
+
+  it("fails when the files carry a different version", () => {
+    const root = fixture("1.2.3");
+    expect(stamp(root).status).toBe(0);
+    const bumped = path.join(root, "package.json");
+    writeFileSync(bumped, JSON.stringify({ name: PACKAGE_NAME, version: "1.2.4" }));
+    const result = stamp(root);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('holds "1.2.3"');
+    expect(read(root, "esm")).toContain('"1.2.3"');
+  });
+
   it("fails when the package version is not semver", () => {
     const root = fixture("latest");
     expect(stamp(root).status).not.toBe(0);
@@ -92,6 +137,8 @@ describe("stamp-version script", () => {
 describe("prepack", () => {
   const version = "7.8.9-beta.3";
   let extracted = "";
+  let firstTarball: Buffer = Buffer.alloc(0);
+  let firstVersionFiles: string[] = [];
 
   beforeAll(() => {
     // The user npm config may set ignore-scripts, so the flag below makes prepack run.
@@ -119,16 +166,30 @@ describe("prepack", () => {
     writeFileSync(path.join(root, "dist", "cjs", "package.json"), '{"type":"commonjs"}\n');
     const out = path.join(root, "out");
     mkdirSync(out);
+    // Packed twice in the same directory: the second prepack finds the files already stamped.
+    const tgz = path.join(out, `${PACKAGE_NAME.replace("@", "").replace("/", "-")}-${version}.tgz`);
+    execFileSync("npm", ["pack", "--pack-destination", out, "--silent", "--ignore-scripts=false"], { cwd: root, stdio: "pipe" });
+    firstTarball = readFileSync(tgz);
     execFileSync("npm", ["pack", "--pack-destination", out, "--silent", "--ignore-scripts=false"], { cwd: root, stdio: "pipe" });
     extracted = path.join(root, "extracted");
     mkdirSync(extracted);
-    const tgz = path.join(out, `${PACKAGE_NAME.replace("@", "").replace("/", "-")}-${version}.tgz`);
     execFileSync("tar", ["-xzf", tgz, "-C", extracted]);
+    const firstExtracted = path.join(root, "extracted-first");
+    mkdirSync(firstExtracted);
+    writeFileSync(path.join(root, "first.tgz"), firstTarball);
+    execFileSync("tar", ["-xzf", path.join(root, "first.tgz"), "-C", firstExtracted]);
+    firstVersionFiles = ["esm", "cjs"].map((dir) => readFileSync(path.join(firstExtracted, "package", "dist", dir, "version.js"), "utf8"));
   }, 120_000);
+
+  it("packs the same version files on a second npm pack", () => {
+    const second = ["esm", "cjs"].map((dir) => readFileSync(path.join(extracted, "package", "dist", dir, "version.js"), "utf8"));
+    expect(second).toEqual(firstVersionFiles);
+    for (const content of second) expect(content).toContain(`"${version}"`);
+  });
 
   it("ships the package version, not the placeholder, in the ESM output", () => {
     const file = path.join(extracted, "package", "dist", "esm", "version.js");
-    expect(readFileSync(file, "utf8")).not.toContain(PLACEHOLDER);
+    expect(readFileSync(file, "utf8")).not.toContain(`VERSION = "${PLACEHOLDER}"`);
     const out = execFileSync(
       process.execPath,
       ["--input-type=module", "-e", `import(${JSON.stringify(pathToFileURL(file).href)}).then((m) => console.log(JSON.stringify([m.VERSION, m.PACKAGE_NAME])))`],
@@ -139,7 +200,7 @@ describe("prepack", () => {
 
   it("ships the package version, not the placeholder, in the CJS output", () => {
     const file = path.join(extracted, "package", "dist", "cjs", "version.js");
-    expect(readFileSync(file, "utf8")).not.toContain(PLACEHOLDER);
+    expect(readFileSync(file, "utf8")).not.toContain(`VERSION = "${PLACEHOLDER}"`);
     const out = execFileSync(
       process.execPath,
       ["-e", `const m = require(${JSON.stringify(file)}); console.log(JSON.stringify([m.VERSION, m.PACKAGE_NAME]))`],
