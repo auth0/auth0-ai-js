@@ -3,9 +3,11 @@ import { setupServer } from "msw/node";
 import { ApiClient } from "@auth0/auth0-api-js";
 import { InvalidConfigurationError } from "@auth0/ai-mcp";
 import type { McpClient } from "@auth0/ai-mcp";
+import { createFastMcpAuth } from "../src/create.js";
 import { resolveClient } from "../src/options.js";
 import { PACKAGE_NAME, VERSION } from "../src/version.js";
 import { createAuth0Handlers, createTestKey, mintAccessToken } from "./support/index.js";
+import { bearer, fakeRequest } from "./support/stubs.js";
 import type { TestKey } from "./support/index.js";
 
 const AUDIENCE = "https://mcp.example.com";
@@ -73,6 +75,20 @@ describe("telemetry identity of a client built by the adapter", () => {
       expect(data.name).toBe("@auth0/ai-fastmcp");
       expect(data.version).toBe(VERSION);
       expect(data.env).toEqual({ "@auth0/auth0-api-js": expect.stringMatching(/^\d+\.\d+\.\d+/) });
+    }
+  });
+
+  it("sends the same identity through createFastMcpAuth, from authentication to the session's token calls", async () => {
+    useTenant();
+    const auth = createFastMcpAuth(INLINE);
+    const accessToken = await mintAccessToken(key, { iss: tenant.issuer, aud: AUDIENCE, sub: "user|1", scope: "openid" });
+    const session = await auth.authenticate(fakeRequest(bearer(accessToken)));
+    await session.mcpClient.getTokenOnBehalfOf({ audience: DOWNSTREAM });
+    await session.mcpClient.getClientCredentialsToken({ audience: DOWNSTREAM });
+
+    expect(new Set(seen.map((s) => s.kind))).toEqual(new Set(["discovery", "jwks", "token"]));
+    for (const request of seen) {
+      expect(decode(request.header)).toMatchObject({ name: "@auth0/ai-fastmcp", version: VERSION });
     }
   });
 
