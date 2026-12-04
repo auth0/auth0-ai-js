@@ -44,9 +44,8 @@ export interface RequestScopedClientInit {
   readonly clientCredentialsFlights?: SingleFlight<TokenSet>;
   readonly connectionFlights?: SingleFlight<ConnectionTokenResult>;
   /**
-   * The store handed to the core client for client credentials grants and Token Vault
-   * requests: `tokenStore` wrapped so a failing store is reported once per kind. Defaults to
-   * `tokenStore` itself.
+   * The store handed to the core client for every token operation: `tokenStore` wrapped so a
+   * failing store is reported once per kind. Defaults to `tokenStore` itself.
    */
   readonly cacheStore?: TokenStore;
   /**
@@ -71,6 +70,12 @@ export interface ExchangeIdentity {
 
 const KEYED_CLAIMS = ['iss', 'client_id', 'azp', 'sub', 'org_id', 'sid', 'jti'] as const;
 
+/** True when a claim the keys are built from is present but is not a string. */
+function hasUnkeyableClaims(verified: VerifiedToken): boolean {
+  const claims = verified.claims as Record<string, unknown>;
+  return KEYED_CLAIMS.some((name) => claims[name] !== undefined && typeof claims[name] !== 'string');
+}
+
 /**
  * Builds the key that decides which concurrent exchanges may share one result, or
  * `undefined` when the caller's claims cannot be keyed safely and the exchange must not
@@ -88,10 +93,9 @@ async function flightKey(
   audience: string,
   scope: string | undefined
 ): Promise<string | undefined> {
-  const claims = verified.claims as Record<string, unknown>;
   // The key encoding reads a non-string claim as absent, so such a token could collide with
   // a different identity. Exchange it alone.
-  if (KEYED_CLAIMS.some((name) => claims[name] !== undefined && typeof claims[name] !== 'string')) {
+  if (hasUnkeyableClaims(verified)) {
     return undefined;
   }
   return buildOboTokenKey({
@@ -142,6 +146,12 @@ async function connectionFlightKey(
   loginHint: string | undefined
 ): Promise<string | undefined> {
   if (identity.clientId === undefined) return undefined;
+  // Checked here rather than left to the core builder: a non-string claim is read as absent
+  // by the key encoding, so such a token could collide with a different identity, and a
+  // token without a string `sub` has no user to key on. Either request is made alone.
+  if (hasUnkeyableClaims(verified) || typeof (verified.claims as Record<string, unknown>)['sub'] !== 'string') {
+    return undefined;
+  }
   try {
     return await buildConnectionCacheKey({
       exchangeTenant: identity.tenant,
@@ -197,12 +207,14 @@ function withCause<T extends Error>(error: T, cause: unknown): T {
 }
 
 /**
- * Seconds before its expiry at which an issued token already counts as expired. It equals the
- * margin the core client uses to decide whether a stored token can be served (30 seconds), so
- * a token this package returns is never one the cache would refuse a moment later. It also
- * covers the time the tool needs to use the token before the downstream API checks it. The
- * core client does not export its constant, so the value is repeated here; a test pins it
- * against the core client's behaviour.
+ * Seconds before its expiry at which an issued token already counts as expired. The value is
+ * meant to match the expiry buffer of the core client's cache, so a token this package returns
+ * is never one the cache would refuse a moment later. That buffer is 30 seconds only in core
+ * builds that include the change from auth0/auth0-auth-js#347; the published 1.7.0 and
+ * 1.8.0-beta.0 releases use 5 seconds. The margin also covers the time the tool needs to use
+ * the token before the downstream API checks it. The core client does not export its constant,
+ * so the value is repeated here; the boundary tests (29, 30 and 31 seconds) run against the
+ * installed core client and fail if the two differ.
  */
 const EXPIRY_BUFFER_SECONDS = 30;
 
@@ -378,7 +390,7 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
         audience: options.audience,
         ...(options.scope !== undefined && { scope: options.scope }),
       },
-      { ...(tokenStore !== undefined && { store: tokenStore }), verified }
+      { ...(cacheStore !== undefined && { store: cacheStore }), verified }
     );
 
   /** Runs an operation and rethrows any failure as a sanitized error. */
