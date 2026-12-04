@@ -16,7 +16,7 @@ import type { MintAccessTokenOptions, TestKey } from "../support/index.js";
 /**
  * Pins statements of the guides that depend on how the real core client and the tenant
  * answer: the scope of an exchange without `scope`, the session part of the cache key, the
- * five second rule and the calls that outlive the caller's token. Auth0 is replaced by MSW.
+ * 30 second expiry margin and the calls that outlive the caller's token. Auth0 is replaced by MSW.
  */
 
 const AUDIENCE = "https://mcp.example.com/mcp";

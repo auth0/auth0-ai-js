@@ -169,12 +169,28 @@ describe('request-scoped client: the caller token about to expire', () => {
     };
   };
 
-  it('becomes a 401 when a store is configured and the token has less than 30 seconds left', async () => {
-    const scoped = await scopedClient(3600, memoryStore(), 3);
-    const error = await failure(scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM }));
-    expect(error).toBeInstanceOf(UnauthenticatedError);
-    expect((error as UnauthenticatedError).statusCode).toBe(401);
-    expect(tenant.state.exchangeCount).toBe(0);
+  // The clock is fixed before the caller token is minted, so its `exp` is exactly
+  // `callerExpiresIn` seconds away when the exchange runs.
+  const fixClock = () => vi.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 1000) * 1000);
+
+  it.each([3, 29, 30])(
+    'becomes a 401 when a store is configured and the caller token has %i seconds left (30 or less)',
+    async (callerExpiresIn) => {
+      fixClock();
+      const scoped = await scopedClient(3600, memoryStore(), callerExpiresIn);
+      const error = await failure(scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM }));
+      expect(error).toBeInstanceOf(UnauthenticatedError);
+      expect((error as UnauthenticatedError).statusCode).toBe(401);
+      expect(tenant.state.exchangeCount).toBe(0);
+    }
+  );
+
+  it('is exchanged with a store configured when the caller token has 31 seconds left', async () => {
+    fixClock();
+    const scoped = await scopedClient(3600, memoryStore(), 31);
+    const result = await scoped.getTokenOnBehalfOf({ audience: DOWNSTREAM });
+    expect(result.accessToken).toBeTruthy();
+    expect(tenant.state.exchangeCount).toBe(1);
   });
 
   it('is exchanged as usual when no store is configured', async () => {
