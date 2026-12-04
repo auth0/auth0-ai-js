@@ -2,7 +2,7 @@
 
 Errors fall into three groups: the classes this package exports, errors from the core client that pass through it, and configuration errors thrown when you create a client or handler.
 
-All authentication errors extend `AuthError`, which carries a `code`, an optional `statusCode` and optional `headers`. `@auth0/ai-mcp` re-exports `AuthError` and `InvalidConfigurationError` from `@auth0/auth0-api-js`. Import them from `@auth0/ai-mcp` for `instanceof` checks, because a class imported from a second copy of the core package does not match the errors this package throws.
+All authentication errors extend `AuthError`, which carries a `code`, an optional `statusCode` and optional `headers`. `@auth0/ai-mcp` re-exports `AuthError`, `InvalidConfigurationError`, `MissingOrganizationError`, `OrganizationNotAllowedError` and `VerifyAccessTokenError` from `@auth0/auth0-api-js`. Import them from `@auth0/ai-mcp` for `instanceof` checks, because a class imported from a second copy of the core package does not match the errors this package throws.
 
 ## Errors exported by `@auth0/ai-mcp`
 

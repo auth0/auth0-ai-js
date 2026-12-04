@@ -1,6 +1,6 @@
 # Examples
 
-Each recipe is a complete module. Replace the placeholder domain, audiences and scopes with your own.
+Most recipes are complete modules. The DPoP and Token Vault sections point to the guides that cover them. Replace the placeholder domain, audiences and scopes with your own.
 
 - [A complete server with a token exchange](#a-complete-server-with-a-token-exchange)
 - [Requiring a scope for one tool](#requiring-a-scope-for-one-tool)
@@ -11,7 +11,7 @@ Each recipe is a complete module. Replace the placeholder domain, audiences and 
 
 ## A complete server with a token exchange
 
-A stateless server with two tools. `whoami` needs no scope beyond the server-wide ones. `list_orders` exchanges the caller's token for a token to a downstream API and never forwards the token the server received. If the exchange fails, the caller gets a generic tool error and the details stay on the server.
+A stateless server with two tools. `whoami` needs no scope. `list_orders` exchanges the caller's token for a token to a downstream API and never forwards the token the server received. If the exchange fails or the downstream API answers with an error status, the caller gets a generic tool error and the details stay on the server.
 
 Set `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_CLIENT_ID` and `AUTH0_CLIENT_SECRET` in the environment. For a runnable version with tests, see [`examples/ai-fastmcp-server`](../../examples/ai-fastmcp-server).
 
@@ -21,7 +21,7 @@ import { z } from "zod";
 import { getCallerMcpClientOrThrow } from "@auth0/ai-mcp";
 import { createFastMcpAuth, withAuth0Execute } from "@auth0/ai-fastmcp";
 
-const auth = createFastMcpAuth({ metadata: { scopesSupported: ["read:orders"] } });
+const auth = createFastMcpAuth();
 const server = new FastMCP({ name: "orders", version: "1.0.0", ...auth });
 
 server.addTool({
@@ -45,6 +45,7 @@ server.addTool({
     const response = await fetch("https://api.example.com/orders", {
       headers: { authorization: `Bearer ${accessToken}` },
     });
+    if (!response.ok) throw new Error(`orders API answered ${response.status}`);
     return await response.text();
   }),
 });
@@ -148,7 +149,7 @@ export const auth = createFastMcpAuth({ client });
 
 ## Requiring DPoP
 
-The FastMCP adapter answers Bearer tokens only. Setting `dpop: { mode: "required" }` makes `createFastMcpAuth` throw `InvalidConfigurationError`. To require DPoP, use `@auth0/ai-mcp` with its Node adapter instead. See [DPoP](./docs/DPoP.md) for the mode table and [Requiring DPoP](../ai-mcp/EXAMPLES.md#requiring-dpop) in the `@auth0/ai-mcp` examples.
+The FastMCP adapter answers Bearer tokens only. Setting `dpop: { mode: "required" }` makes `createFastMcpAuth` throw `InvalidConfigurationError`. To require DPoP, serve MCP with `createMcpHandler` from `@auth0/ai-mcp` or `createNodeMcpHandler` from `@auth0/ai-mcp/mcp-sdk` instead. See [DPoP](./docs/DPoP.md) for the mode table and [Requiring DPoP](../ai-mcp/EXAMPLES.md#requiring-dpop) in the `@auth0/ai-mcp` examples.
 
 ## Calling a third-party API with Token Vault
 
