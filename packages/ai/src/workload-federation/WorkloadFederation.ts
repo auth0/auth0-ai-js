@@ -1,11 +1,11 @@
-import { MemoryStore, SubStore } from "../stores";
+import { MemoryStore, SubStore } from "../stores/index.js";
 import {
   GetAccessTokenParams,
   SubjectTokenProvider,
   WorkloadFederationParams,
   WorkloadFederationToken,
-} from "./types";
-import { WorkloadFederationError } from "./WorkloadFederationError";
+} from "./types.js";
+import { WorkloadFederationError } from "./WorkloadFederationError.js";
 
 const CLIENT_ASSERTION_TYPE =
   "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";

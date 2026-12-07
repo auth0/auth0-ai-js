@@ -1,12 +1,12 @@
-export { WorkloadFederation } from "./WorkloadFederation";
+export { WorkloadFederation } from "./WorkloadFederation.js";
 
-export { WorkloadFederationError } from "./WorkloadFederationError";
+export { WorkloadFederationError } from "./WorkloadFederationError.js";
 
-export type { WorkloadFederationErrorCode } from "./WorkloadFederationError";
+export type { WorkloadFederationErrorCode } from "./WorkloadFederationError.js";
 
 export type {
   GetAccessTokenParams,
   SubjectTokenProvider,
   WorkloadFederationParams,
   WorkloadFederationToken,
-} from "./types";
+} from "./types.js";
