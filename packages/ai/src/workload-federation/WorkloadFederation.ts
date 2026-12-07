@@ -59,13 +59,20 @@ export class WorkloadFederation {
     }
 
     // Never reads AUTH0_CLIENT_SECRET: this client has no secret.
-    const domain = params.domain ?? process.env.AUTH0_DOMAIN;
-    const clientId = params.clientId ?? process.env.AUTH0_CLIENT_ID;
+    const domain = normalizeDomain(params.domain ?? process.env.AUTH0_DOMAIN);
+    const clientId = (params.clientId ?? process.env.AUTH0_CLIENT_ID)?.trim();
 
     if (!domain) {
       throw new WorkloadFederationError(
         "CONFIG_MISSING",
         "The Auth0 domain is missing. Pass domain or set AUTH0_DOMAIN.",
+      );
+    }
+    // The domain builds the token URL and the platform token's audience, so a scheme or a path
+    // left in it fails later with an error that does not point at the domain.
+    if (/[\s/\\?#@]/.test(domain)) {
+      throw new TypeError(
+        `domain must be a host name such as example.us.auth0.com, without a scheme or a path. Got ${JSON.stringify(domain)}.`,
       );
     }
     if (!clientId) {
@@ -91,7 +98,8 @@ export class WorkloadFederation {
     this.domain = domain;
     this.clientId = clientId;
     this.expiryBufferMs = expiryBuffer * 1000;
-    this.timeoutMs = timeout * 1000;
+    // AbortSignal.timeout takes whole milliseconds, and 2.01 * 1000 is 2009.9999999999998.
+    this.timeoutMs = Math.ceil(timeout * 1000);
     this.httpClient =
       params.httpClient ?? ((input, init) => fetch(input, init));
     this.usesBuiltInHttpClient = !params.httpClient;
@@ -187,8 +195,12 @@ export class WorkloadFederation {
     let retryAfter: string | null;
     let text: string;
 
+    // Called without the instance as `this`: a plain `fetch` passed as httpClient throws
+    // "Illegal invocation" in browsers and Workers when `this` is another object.
+    const send = this.httpClient;
+
     try {
-      const res = await this.httpClient(this.tokenUrl, {
+      const res = await send(this.tokenUrl, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -198,6 +210,8 @@ export class WorkloadFederation {
           client_assertion: subjectToken,
           client_assertion_type: CLIENT_ASSERTION_TYPE,
         }).toString(),
+        // A followed 307 or 308 sends the body, and the platform token in it, to the new location.
+        redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       status = res.status;
@@ -353,6 +367,17 @@ export class WorkloadFederation {
       },
     };
   }
+}
+
+/**
+ * The domain without surrounding whitespace, a leading `https://` or a trailing `/`,
+ * which are common in environment variables and CI secrets.
+ */
+function normalizeDomain(value: string | undefined) {
+  return value
+    ?.trim()
+    .replace(/^https:\/\//i, "")
+    .replace(/\/+$/, "");
 }
 
 function parseJson(text: string): unknown {

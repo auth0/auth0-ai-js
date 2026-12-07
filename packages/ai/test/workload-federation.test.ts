@@ -30,6 +30,15 @@ function tokenResponse(accessToken = "access-token", expiresIn = 3600) {
   });
 }
 
+/**
+ * A promise the test settles by hand, to keep a token request running while other calls come in.
+ */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
 async function getError(
   promise: Promise<unknown>,
 ): Promise<WorkloadFederationError> {
@@ -107,6 +116,56 @@ describe("WorkloadFederation", () => {
         "https://env.auth0.com/oauth/token",
       );
       expect(sentForm().get("client_id")).toBe("env-client");
+    });
+
+    it.each([
+      ["https://example.us.auth0.com"],
+      ["HTTPS://example.us.auth0.com"],
+      ["example.us.auth0.com/"],
+      [" example.us.auth0.com\n"],
+      ["https://example.us.auth0.com/ "],
+    ])("accepts the domain %j and uses the bare host", async (domain) => {
+      await create({ domain }).getAccessToken({ audience: AUDIENCE });
+
+      expect(httpClient.mock.calls[0][0]).toBe(`https://${DOMAIN}/oauth/token`);
+      expect(provider).toHaveBeenCalledWith({
+        tokenAudience: `https://${DOMAIN}/`,
+      });
+    });
+
+    it("cleans up AUTH0_DOMAIN and AUTH0_CLIENT_ID from the environment", async () => {
+      vi.stubEnv("AUTH0_DOMAIN", `https://${DOMAIN}/\n`);
+      vi.stubEnv("AUTH0_CLIENT_ID", ` ${CLIENT_ID}\n`);
+
+      await create({ domain: undefined, clientId: undefined }).getAccessToken({
+        audience: AUDIENCE,
+      });
+
+      expect(httpClient.mock.calls[0][0]).toBe(`https://${DOMAIN}/oauth/token`);
+      expect(sentForm().get("client_id")).toBe(CLIENT_ID);
+    });
+
+    it.each([
+      ["http://example.us.auth0.com"],
+      ["example.us.auth0.com/oauth/token"],
+      ["example .us.auth0.com"],
+      ["user@example.us.auth0.com"],
+    ])("throws a TypeError naming domain for %j", (domain) => {
+      expect(() => create({ domain })).toThrow(
+        expect.objectContaining({
+          name: "TypeError",
+          message: expect.stringContaining("domain must be a host name"),
+        }),
+      );
+    });
+
+    it("throws CONFIG_MISSING for a blank domain or client ID", () => {
+      expect(() => create({ domain: "  " })).toThrow(
+        expect.objectContaining({ code: "CONFIG_MISSING" }),
+      );
+      expect(() => create({ clientId: "\n" })).toThrow(
+        expect.objectContaining({ code: "CONFIG_MISSING" }),
+      );
     });
 
     it("never sends AUTH0_CLIENT_SECRET", async () => {
@@ -254,6 +313,67 @@ describe("WorkloadFederation", () => {
       ]);
 
       expect(httpClient).toHaveBeenCalledTimes(1);
+    });
+
+    it("joins a request that is already running on forceRefresh", async () => {
+      const response = deferred<Response>();
+      httpClient.mockImplementationOnce(() => response.promise);
+      const wf = create();
+
+      const first = wf.getAccessToken({ audience: AUDIENCE });
+      await vi.waitFor(() => expect(httpClient).toHaveBeenCalledTimes(1));
+      const second = wf.getAccessToken({
+        audience: AUDIENCE,
+        forceRefresh: true,
+      });
+      response.resolve(tokenResponse("shared-token"));
+
+      expect((await first).accessToken).toBe("shared-token");
+      expect((await second).accessToken).toBe("shared-token");
+      expect(httpClient).toHaveBeenCalledTimes(1);
+      expect(provider).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a call that arrives during a forceRefresh the new token, not the cached one", async () => {
+      const wf = create();
+      httpClient.mockImplementationOnce(async () => tokenResponse("old-token"));
+      await wf.getAccessToken({ audience: AUDIENCE });
+
+      const response = deferred<Response>();
+      httpClient.mockImplementationOnce(() => response.promise);
+      const refresh = wf.getAccessToken({
+        audience: AUDIENCE,
+        forceRefresh: true,
+      });
+      await vi.waitFor(() => expect(httpClient).toHaveBeenCalledTimes(2));
+
+      // old-token is still cached and valid here.
+      const during = wf.getAccessToken({ audience: AUDIENCE });
+      response.resolve(tokenResponse("new-token"));
+
+      expect((await refresh).accessToken).toBe("new-token");
+      expect((await during).accessToken).toBe("new-token");
+      expect(httpClient).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps concurrent calls for different audiences apart", async () => {
+      httpClient.mockImplementation(async (_url: string, init: RequestInit) =>
+        tokenResponse(
+          `token-for-${new URLSearchParams(init.body as string).get("audience")}`,
+        ),
+      );
+      const wf = create();
+
+      const [orders, payments] = await Promise.all([
+        wf.getAccessToken({ audience: "https://orders.example.com" }),
+        wf.getAccessToken({ audience: "https://payments.example.com" }),
+      ]);
+
+      expect(orders.accessToken).toBe("token-for-https://orders.example.com");
+      expect(payments.accessToken).toBe(
+        "token-for-https://payments.example.com",
+      );
+      expect(httpClient).toHaveBeenCalledTimes(2);
     });
 
     it("does not cache a failure", async () => {
@@ -452,6 +572,40 @@ describe("WorkloadFederation", () => {
       expect(err.code).toBe("NETWORK");
       expect(err.message).toContain("timed out after 0.05s");
       expect(httpClient).toHaveBeenCalledTimes(2);
+    });
+
+    it("never follows a redirect, so the platform token is not sent elsewhere", async () => {
+      await create().getAccessToken({ audience: AUDIENCE });
+
+      expect(httpClient.mock.calls[0][1].redirect).toBe("error");
+    });
+
+    it("calls httpClient without the instance as `this`, like a plain fetch needs", async () => {
+      // The browser and Workers fetch throws "Illegal invocation" when `this` is another object.
+      const strictFetch = vi.fn(function (this: unknown) {
+        if (this !== undefined && this !== globalThis) {
+          throw new TypeError("Illegal invocation");
+        }
+        return Promise.resolve(tokenResponse());
+      });
+
+      const token = await create({
+        httpClient: strictFetch as unknown as typeof fetch,
+      }).getAccessToken({ audience: AUDIENCE });
+
+      expect(token.accessToken).toBe("access-token");
+      expect(strictFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("accepts a timeout that is not a whole number of milliseconds", async () => {
+      // 2.01 * 1000 is 2009.9999999999998, which AbortSignal.timeout refuses.
+      const token = await create({ timeout: 2.01 }).getAccessToken({
+        audience: AUDIENCE,
+      });
+
+      expect(token.accessToken).toBe("access-token");
+      expect(httpClient).toHaveBeenCalledTimes(1);
+      expect(httpClient.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
     });
 
     it("throws UNEXPECTED_RESPONSE on another status, with the server text", async () => {
