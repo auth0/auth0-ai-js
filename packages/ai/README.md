@@ -46,11 +46,11 @@ Create one instance and share it, because the cache lives on the instance. You c
 | Option | Default | Description |
 | --- | --- | --- |
 | `subjectTokenProvider` | | Required. Returns the platform token. It receives `tokenAudience`, which is `https://<domain>/`, and is called once per exchange attempt. |
-| `domain` | `AUTH0_DOMAIN` | Your Auth0 domain, or a custom domain. |
+| `domain` | `AUTH0_DOMAIN` | Your Auth0 domain, or a custom domain, such as `example.us.auth0.com`. A leading `https://` and a trailing `/` are ignored. |
 | `clientId` | `AUTH0_CLIENT_ID` | The client ID of the Workload Federation client. |
 | `expiryBuffer` | `60` | Seconds before expiry at which a cached token is no longer returned. |
-| `timeout` | `5` | Seconds before a token request is abandoned. |
-| `httpClient` | `fetch` | A `fetch` compatible function used for the token request. |
+| `timeout` | `5` | Seconds before the token request to Auth0 is abandoned. It does not cover `subjectTokenProvider`. |
+| `httpClient` | `fetch` | A `fetch` compatible function used for the token request. It must stop when the `signal` it receives aborts. |
 
 `AUTH0_CLIENT_SECRET` is never read. A Workload Federation client has no secret.
 
@@ -100,9 +100,9 @@ export const listOrders = tool({
 
 ### Tenant setup
 
-The tenant must be set up with the Management API before the SDK can get a token. During Early Access the Dashboard shows these settings as read-only. The example below trusts GitHub Actions jobs from repositories in the `acme` organization.
+The tenant must be set up before the SDK can get a token. The steps below use the Management API. The example trusts GitHub Actions jobs from repositories in the `acme` organization.
 
-1. Register the platform as an issuer. Add a mapping for every claim your rules use. `sub` is mapped to `subject` by default, and a rule on a claim that is not mapped never matches.
+1. Register the platform as an issuer. Add a mapping for every claim your rules use, because a rule can only check a mapped claim. `sub` is mapped to `subject` by default.
 
    ```
    POST /api/v2/workload-identity-issuers
@@ -170,17 +170,18 @@ try {
 | `RATE_LIMITED` | Auth0 answered 429 after one retry, or asked to wait longer than 10 seconds | Reduce how often you call it |
 | `UNEXPECTED_RESPONSE` | Any other response | The message holds the server's reason |
 
-Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
+Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. If Workload Federation is not enabled for your tenant, every request gets this 401 too, so check that first. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
 
-A blank `audience`, a negative `expiryBuffer` or a `timeout` of zero or less throws a `TypeError` or `RangeError`.
+A blank `audience`, a `domain` with another scheme or a path, a negative `expiryBuffer` or a `timeout` of zero or less throws a `TypeError` or `RangeError`.
 
 ### Good to know
 
 - **Custom domains.** When `domain` is a custom domain, the platform token must be minted for `https://<custom domain>/`. A token minted for the tenant domain is rejected on a custom domain, and the reverse. Always use `tokenAudience` instead of hardcoding it.
-- **Key ID.** When the issuer publishes more than two keys for the token's algorithm, the platform token must carry a `kid`.
+- **Key ID.** Make sure the platform token carries a `kid`. Without one, Auth0 may not find the right key when the issuer publishes several keys.
 - **Subject.** The platform token must carry its own `sub` claim, even when the issuer maps another claim to `subject`.
 - **Lifetime.** An access token from Workload Federation lives at most one hour.
 - **Same token.** Two exchanges in the same second can return the same access token, even with `forceRefresh`.
+- **Timeouts.** Give your `subjectTokenProvider` its own timeout. While it runs, every call for the same audience waits for it, even with `forceRefresh`.
 
 ### Testing
 
