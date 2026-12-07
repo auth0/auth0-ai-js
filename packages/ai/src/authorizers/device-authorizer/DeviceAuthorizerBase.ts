@@ -2,23 +2,23 @@ import crypto from "node:crypto";
 import { discovery, initiateDeviceAuthorization } from "openid-client";
 import { stableHash } from "stable-hash";
 
-import { TokenSet, tokenSetFromTokenResponse } from "../../credentials";
+import { TokenSet, tokenSetFromTokenResponse } from "../../credentials.js";
 import {
   AccessDeniedInterrupt,
   AuthorizationPendingInterrupt,
   AuthorizationPollingInterrupt,
   AuthorizationRequestExpiredInterrupt,
-} from "../../interrupts/DeviceInterrupts";
-import { Store, SubStore } from "../../stores";
-import { omit } from "../../util";
-import { AuthContext, ContextGetter, nsFromContext } from "../context";
-import { Auth0PublicClientParams, Auth0PublicClientSchema } from "../types";
-import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage";
-import { DeviceAuthorizerParams } from "./DeviceAuthorizerParams";
+} from "../../interrupts/DeviceInterrupts.js";
+import { Store, SubStore } from "../../stores/index.js";
+import { omit } from "../../util/index.js";
+import { AuthContext, ContextGetter, nsFromContext } from "../context.js";
+import { Auth0PublicClientParams, Auth0PublicClientSchema } from "../types.js";
+import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage.js";
+import { DeviceAuthorizerParams } from "./DeviceAuthorizerParams.js";
 import {
   DeviceAuthorizationResponse,
   parseDeviceAuthResponse,
-} from "./DeviceAuthResponse";
+} from "./DeviceAuthResponse.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

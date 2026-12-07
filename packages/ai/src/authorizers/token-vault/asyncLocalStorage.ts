@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { TokenSet } from "../../credentials";
-import { TokenVaultError } from "../../interrupts";
-import { ToolCallContext } from "../context";
+import { TokenSet } from "../../credentials.js";
+import { TokenVaultError } from "../../interrupts/index.js";
+import { ToolCallContext } from "../context.js";
 
 export type AsyncStorageValue = {
   /**

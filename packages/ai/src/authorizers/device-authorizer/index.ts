@@ -1,11 +1,11 @@
 export {
   getDeviceAuthorizerCredentials,
   asyncLocalStorage,
-} from "./asyncLocalStorage";
+} from "./asyncLocalStorage.js";
 
-export { DeviceAuthorizerBase } from "./DeviceAuthorizerBase";
+export { DeviceAuthorizerBase } from "./DeviceAuthorizerBase.js";
 
 export type {
   DeviceAuthorizerParams,
   DeviceAuthorizationResponse,
-} from "./DeviceAuthorizerParams";
+} from "./DeviceAuthorizerParams.js";

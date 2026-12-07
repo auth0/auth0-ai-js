@@ -1,1 +1,1 @@
-export type { ContextGetter } from "./context";
+export type { ContextGetter } from "./context.js";
