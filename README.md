@@ -21,6 +21,9 @@ a person or organization. Common use cases include:
   that the agent is only incorporating information that the user has access to.
 - **Async user confirmation**: Allow agents to operate autonomously in the
   background while requiring human approval when needed.
+- **Call APIs from workloads without secrets**: Let agents running in CI or the
+  cloud get Auth0 access tokens with the identity their platform already gives
+  them. See [Workload Federation](./packages/ai/README.md#workload-federation).
 
 ## Packages
 
