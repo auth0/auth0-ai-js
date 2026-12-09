@@ -165,7 +165,7 @@ try {
 | `CONFIG_MISSING` | No provider, domain or client ID when the instance is created | Pass them, or set `AUTH0_DOMAIN` and `AUTH0_CLIENT_ID` |
 | `PROVIDER_FAILED` | `subjectTokenProvider` threw or returned an empty value. Nothing is sent to Auth0. | The original error is in `cause` |
 | `INVALID_CLIENT` | Auth0 rejected the platform token (401) | The tenant logs. See below. |
-| `ACCESS_DENIED` | The client has no grant for the API, or the API is not registered (403) | The client grant and the API identifier |
+| `ACCESS_DENIED` | The client has no grant for the API, or the API is not registered (403 `access_denied`) | The client grant and the API identifier |
 | `NETWORK` | Auth0 could not be reached, timed out or answered 5xx, after one retry | Your network and the Auth0 status page |
 | `RATE_LIMITED` | Auth0 answered 429 after one retry, or asked to wait longer than 10 seconds | Reduce how often you call it |
 | `UNEXPECTED_RESPONSE` | Any other response | The message holds the server's reason |

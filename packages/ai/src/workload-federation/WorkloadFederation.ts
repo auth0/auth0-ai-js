@@ -242,7 +242,9 @@ export class WorkloadFederation {
       };
     }
 
-    if (status === 403) {
+    // Only access_denied means a missing grant or API. Any other 403, such as unauthorized_client
+    // or one from a proxy, is UNEXPECTED_RESPONSE so the hint below does not point the wrong way.
+    if (status === 403 && serverErrorCode(body) === "access_denied") {
       return {
         ok: false,
         error: new WorkloadFederationError(
@@ -404,6 +406,15 @@ function describeServerError(body: unknown): string | undefined {
     (part): part is string => typeof part === "string" && part !== "",
   );
   return parts.length > 0 ? parts.join(": ") : undefined;
+}
+
+/**
+ * The `error` field of an Auth0 error body, if it has one.
+ */
+function serverErrorCode(body: unknown): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>).error
+    : undefined;
 }
 
 function redact(text: string | undefined, subjectToken: string) {
