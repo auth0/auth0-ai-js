@@ -124,6 +124,8 @@ describe("WorkloadFederation", () => {
       ["example.us.auth0.com/"],
       [" example.us.auth0.com\n"],
       ["https://example.us.auth0.com/ "],
+      ["Example.US.Auth0.com"],
+      ["HTTPS://EXAMPLE.US.AUTH0.COM/"],
     ])("accepts the domain %j and uses the bare host", async (domain) => {
       await create({ domain }).getAccessToken({ audience: AUDIENCE });
 
