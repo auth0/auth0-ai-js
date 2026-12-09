@@ -4,6 +4,10 @@ import { MemoryStore } from "@auth0/ai/stores";
 import type { TokenVaultAuthorizerParams } from "@auth0/ai/TokenVault";
 import { WorkloadFederation } from "@auth0/ai/WorkloadFederation";
 import type { WorkloadFederationParams } from "@auth0/ai/WorkloadFederation";
+import type { ContextGetter } from "@auth0/ai/authorizers";
+import { DeviceAuthorizerBase } from "@auth0/ai/Device";
+import { AsyncAuthorizerBase } from "@auth0/ai/AsyncAuthorization";
+import { FGAAuthorizerBase } from "@auth0/ai/FGA";
 
 const error: Error = new TokenVaultError("Authorization required");
 export const store = new MemoryStore();
@@ -11,4 +15,6 @@ export const tokenTypes = SUBJECT_TOKEN_TYPES;
 export type Params = TokenVaultAuthorizerParams<unknown[]>;
 export const Federation = WorkloadFederation;
 export type FederationParams = WorkloadFederationParams;
+export type Context = ContextGetter<unknown[]>;
+export const authorizers = [DeviceAuthorizerBase, AsyncAuthorizerBase, FGAAuthorizerBase];
 export default error;

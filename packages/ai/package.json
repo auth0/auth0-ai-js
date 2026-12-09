@@ -14,11 +14,12 @@
     "build:esm": "tsc --project ./tsconfig.build.json --outDir ./dist/esm",
     "build:cjs": "tsc --project ./tsconfig.build.json --module nodenext --moduleResolution nodenext --declarationMap false --outDir ./dist/cjs",
     "build:markers": "node ./scripts/write-module-markers.mjs",
-    "build:watch": "run-p 'build:esm -- --watch' 'build:cjs -- -watch'",
+    "build:watch": "npm run build:markers && run-p 'build:esm -- --watch' 'build:cjs -- -watch'",
     "clean": "rm -rf dist",
     "lint": "eslint \"./**/*.ts*\"",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
+    "test:smoke": "vitest run test/smoke",
     "test:debug": "vitest --inspect-brk --no-file-parallelism run",
     "semantic-release": "npx --no semantic-release"
   },
