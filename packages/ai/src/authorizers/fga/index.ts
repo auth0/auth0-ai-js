@@ -4,7 +4,7 @@ import {
   OpenFgaClient,
 } from "@openfga/sdk";
 
-import { buildOpenFgaClient, FGAClientParams } from "./fga-client";
+import { buildOpenFgaClient, FGAClientParams } from "./fga-client.js";
 
 export type { FGAClientParams };
 

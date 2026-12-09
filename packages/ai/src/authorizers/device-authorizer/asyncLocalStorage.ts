@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "async_hooks";
 
-import { TokenSet } from "../../credentials";
+import { TokenSet } from "../../credentials.js";
 
 export type AsyncStorageValue<TContext> = {
   credentials?: TokenSet;

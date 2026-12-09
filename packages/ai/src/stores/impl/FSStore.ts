@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { TempBox } from "tempbox";
 
-import { TempBoxStore } from "./TempBoxStore";
+import { TempBoxStore } from "./TempBoxStore.js";
 
 type StoredEntry = {
   value: any;

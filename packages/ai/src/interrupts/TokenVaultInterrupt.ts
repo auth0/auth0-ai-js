@@ -1,4 +1,4 @@
-import { Auth0Interrupt } from "./Auth0Interrupt";
+import { Auth0Interrupt } from "./Auth0Interrupt.js";
 
 /**
  * Error thrown when a tool call requires an access token for an external service.
