@@ -170,7 +170,7 @@ try {
 | `RATE_LIMITED` | Auth0 answered 429 after one retry, or asked to wait longer than 10 seconds | Reduce how often you call it |
 | `UNEXPECTED_RESPONSE` | Any other response | The message holds the server's reason |
 
-Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. If Workload Federation is not enabled for your tenant, every request gets this 401 too, so check that first. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
+Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. If Workload Federation is not enabled for your tenant, every request gets this 401 too, so check that first. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. If the reason is `'sub' claim does not equal 'client_id'`, Auth0 did not handle the request as Workload Federation. Check that it is enabled for your tenant and that `clientId` is your Workload Federation client. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
 
 A blank `audience`, a `domain` with another scheme or a path, a negative `expiryBuffer` or a `timeout` of zero or less throws a `TypeError` or `RangeError`.
 
