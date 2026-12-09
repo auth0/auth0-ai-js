@@ -102,7 +102,7 @@ export const listOrders = tool({
 
 The tenant must be set up before the SDK can get a token. The steps below use the Management API. The example trusts GitHub Actions jobs from repositories in the `acme` organization.
 
-1. Register the platform as an issuer. Add a mapping for every claim your rules use, because a rule can only check a mapped claim. `sub` is mapped to `subject` by default.
+1. Register the platform as an issuer. Add a mapping for every claim your rules use, because a rule can only check a mapped claim. `sub` is mapped to `subject` by default. Mapped claims are written to your tenant logs on every successful exchange, so only map claims you want to see there.
 
    ```
    POST /api/v2/workload-identity-issuers
