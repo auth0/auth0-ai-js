@@ -179,7 +179,6 @@ A blank `audience`, a `domain` with another scheme or a path, a negative `expiry
 - **Custom domains.** When `domain` is a custom domain, the platform token must be minted for `https://<custom domain>/`. A token minted for the tenant domain is rejected on a custom domain, and the reverse. Always use `tokenAudience` instead of hardcoding it.
 - **Key ID.** Make sure the platform token carries a `kid`. Without one, Auth0 may not find the right key when the issuer publishes several keys.
 - **Subject.** The platform token must carry its own `sub` claim, even when the issuer maps another claim to `subject`.
-- **Lifetime.** An access token from Workload Federation lives at most one hour.
 - **Same token.** Two exchanges in the same second can return the same access token, even with `forceRefresh`.
 - **Timeouts.** Give your `subjectTokenProvider` its own timeout. While it runs, every call for the same audience waits for it, even with `forceRefresh`.
 
