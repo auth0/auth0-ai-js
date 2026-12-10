@@ -373,10 +373,9 @@ export class WorkloadFederation {
 
 /**
  * The domain without surrounding whitespace, a leading `https://` or a trailing `/`,
- * which are common in environment variables and CI secrets.
+ * which are common in environment variables and CI secrets. Lowercased because host
+ * names are case-insensitive, but Auth0 compares the platform token's `aud` exactly.
  */
-// Lowercased because host names are case-insensitive, but Auth0 compares the platform
-// token's `aud` exactly, so `https://Example.auth0.com/` would be rejected.
 function normalizeDomain(value: string | undefined) {
   return value
     ?.trim()
