@@ -467,6 +467,19 @@ describe("WorkloadFederation", () => {
         "status 403 (unauthorized_client: Grant type 'client_credentials' not allowed for the client.)",
       ],
       ["no body", new Response("", { status: 403 }), "status 403."],
+      [
+        "an HTML body",
+        new Response("<html><body>Forbidden</body></html>", {
+          status: 403,
+          headers: { "Content-Type": "text/html" },
+        }),
+        "status 403.",
+      ],
+      [
+        "a non-string error",
+        jsonResponse(403, { error: ["access_denied"] }),
+        "status 403.",
+      ],
     ])(
       "throws UNEXPECTED_RESPONSE on a 403 with %s, without retrying",
       async (_, response, text) => {
