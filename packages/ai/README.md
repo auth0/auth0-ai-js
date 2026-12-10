@@ -102,7 +102,7 @@ export const listOrders = tool({
 
 The tenant must be set up before the SDK can get a token. The steps below use the Management API. The example trusts GitHub Actions jobs from repositories in the `acme` organization.
 
-1. Register the platform as an issuer. Add a mapping for every claim your rules use, because a rule can only check a mapped claim. `sub` is mapped to `subject` by default.
+1. Register the platform as an issuer. Add a mapping for every claim your rules use, because a rule can only check a mapped claim. `sub` is mapped to `subject` by default. Mapped claims are written to your tenant logs on every successful exchange, so only map claims you want to see there.
 
    ```
    POST /api/v2/workload-identity-issuers
@@ -165,12 +165,12 @@ try {
 | `CONFIG_MISSING` | No provider, domain or client ID when the instance is created | Pass them, or set `AUTH0_DOMAIN` and `AUTH0_CLIENT_ID` |
 | `PROVIDER_FAILED` | `subjectTokenProvider` threw or returned an empty value. Nothing is sent to Auth0. | The original error is in `cause` |
 | `INVALID_CLIENT` | Auth0 rejected the platform token (401) | The tenant logs. See below. |
-| `ACCESS_DENIED` | The client has no grant for the API, or the API is not registered (403) | The client grant and the API identifier |
+| `ACCESS_DENIED` | The client has no grant for the API, or the API is not registered (403 `access_denied`) | The client grant and the API identifier |
 | `NETWORK` | Auth0 could not be reached, timed out or answered 5xx, after one retry | Your network and the Auth0 status page |
 | `RATE_LIMITED` | Auth0 answered 429 after one retry, or asked to wait longer than 10 seconds | Reduce how often you call it |
 | `UNEXPECTED_RESPONSE` | Any other response | The message holds the server's reason |
 
-Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. If Workload Federation is not enabled for your tenant, every request gets this 401 too, so check that first. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
+Auth0 gives the same 401 answer for every reason a platform token is refused, such as a wrong issuer, a bad signature, a wrong `aud`, an expired token or a rule that does not match. If Workload Federation is not enabled for your tenant, every request gets this 401 too, so check that first. The exact reason is written to your tenant logs, under log type `feccft` in `details.client_authentication_error`. If the reason is `'sub' claim does not equal 'client_id'`, Auth0 did not handle the request as Workload Federation. Check that it is enabled for your tenant and that `clientId` is your Workload Federation client. A 401 is not always a setup mistake. It can also happen while Auth0 cannot fetch the issuer's keys, so try again after a short wait before you change your setup.
 
 A blank `audience`, a `domain` with another scheme or a path, a negative `expiryBuffer` or a `timeout` of zero or less throws a `TypeError` or `RangeError`.
 
@@ -179,7 +179,6 @@ A blank `audience`, a `domain` with another scheme or a path, a negative `expiry
 - **Custom domains.** When `domain` is a custom domain, the platform token must be minted for `https://<custom domain>/`. A token minted for the tenant domain is rejected on a custom domain, and the reverse. Always use `tokenAudience` instead of hardcoding it.
 - **Key ID.** Make sure the platform token carries a `kid`. Without one, Auth0 may not find the right key when the issuer publishes several keys.
 - **Subject.** The platform token must carry its own `sub` claim, even when the issuer maps another claim to `subject`.
-- **Lifetime.** An access token from Workload Federation lives at most one hour.
 - **Same token.** Two exchanges in the same second can return the same access token, even with `forceRefresh`.
 - **Timeouts.** Give your `subjectTokenProvider` its own timeout. While it runs, every call for the same audience waits for it, even with `forceRefresh`.
 

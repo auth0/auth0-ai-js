@@ -124,6 +124,8 @@ describe("WorkloadFederation", () => {
       ["example.us.auth0.com/"],
       [" example.us.auth0.com\n"],
       ["https://example.us.auth0.com/ "],
+      ["Example.US.Auth0.com"],
+      ["HTTPS://EXAMPLE.US.AUTH0.COM/"],
     ])("accepts the domain %j and uses the bare host", async (domain) => {
       await create({ domain }).getAccessToken({ audience: AUDIENCE });
 
@@ -454,6 +456,44 @@ describe("WorkloadFederation", () => {
       );
       expect(httpClient).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      [
+        "unauthorized_client",
+        jsonResponse(403, {
+          error: "unauthorized_client",
+          error_description: "Grant type 'client_credentials' not allowed for the client.",
+        }),
+        "status 403 (unauthorized_client: Grant type 'client_credentials' not allowed for the client.)",
+      ],
+      ["no body", new Response("", { status: 403 }), "status 403."],
+      [
+        "an HTML body",
+        new Response("<html><body>Forbidden</body></html>", {
+          status: 403,
+          headers: { "Content-Type": "text/html" },
+        }),
+        "status 403.",
+      ],
+      [
+        "a non-string error",
+        jsonResponse(403, { error: ["access_denied"] }),
+        "status 403.",
+      ],
+    ])(
+      "throws UNEXPECTED_RESPONSE on a 403 with %s, without retrying",
+      async (_, response, text) => {
+        httpClient.mockResolvedValue(response);
+
+        const err = await getError(
+          create().getAccessToken({ audience: AUDIENCE }),
+        );
+
+        expect(err.code).toBe("UNEXPECTED_RESPONSE");
+        expect(err.message).toContain(text);
+        expect(httpClient).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it("retries a 429 once, asking the provider again, then throws RATE_LIMITED", async () => {
       httpClient.mockImplementation(async () =>

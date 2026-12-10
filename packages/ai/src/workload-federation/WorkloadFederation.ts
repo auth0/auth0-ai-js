@@ -242,7 +242,9 @@ export class WorkloadFederation {
       };
     }
 
-    if (status === 403) {
+    // Only access_denied means a missing grant or API. Any other 403, such as unauthorized_client
+    // or one from a proxy, is UNEXPECTED_RESPONSE so the hint below does not point the wrong way.
+    if (status === 403 && serverErrorCode(body) === "access_denied") {
       return {
         ok: false,
         error: new WorkloadFederationError(
@@ -371,13 +373,15 @@ export class WorkloadFederation {
 
 /**
  * The domain without surrounding whitespace, a leading `https://` or a trailing `/`,
- * which are common in environment variables and CI secrets.
+ * which are common in environment variables and CI secrets. Lowercased because host
+ * names are case-insensitive, but Auth0 compares the platform token's `aud` exactly.
  */
 function normalizeDomain(value: string | undefined) {
   return value
     ?.trim()
     .replace(/^https:\/\//i, "")
-    .replace(/\/+$/, "");
+    .replace(/\/+$/, "")
+    .toLowerCase();
 }
 
 function parseJson(text: string): unknown {
@@ -401,6 +405,15 @@ function describeServerError(body: unknown): string | undefined {
     (part): part is string => typeof part === "string" && part !== "",
   );
   return parts.length > 0 ? parts.join(": ") : undefined;
+}
+
+/**
+ * The `error` field of an Auth0 error body, if it has one.
+ */
+function serverErrorCode(body: unknown): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>).error
+    : undefined;
 }
 
 function redact(text: string | undefined, subjectToken: string) {
