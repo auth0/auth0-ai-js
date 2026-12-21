@@ -626,7 +626,7 @@ describe('token cache: client credentials', () => {
     expect(new Set(results.map((r) => r.accessToken)).size).toBe(4);
   });
 
-  it('serves an entry up to the five second margin as a miss and one second beyond it as a hit', async () => {
+  it('reads an entry within the 30 second margin as a miss and one second beyond it as a hit', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const nowSeconds = Math.floor(Date.now() / 1000);
     vi.setSystemTime(nowSeconds * 1000);
@@ -637,12 +637,29 @@ describe('token cache: client credentials', () => {
     const [storedKey] = [...store.entries.keys()];
     const good = store.entries.get(storedKey!) as CachedToken;
 
-    store.entries.set(storedKey!, { ...good, expiresAt: nowSeconds + 5 });
+    store.entries.set(storedKey!, { ...good, expiresAt: nowSeconds + 29 });
     await call(scoped);
     expect(endpoint.requests).toHaveLength(2);
 
-    store.entries.set(storedKey!, { ...good, expiresAt: nowSeconds + 6 });
+    store.entries.set(storedKey!, { ...good, expiresAt: nowSeconds + 30 });
     await call(scoped);
+    expect(endpoint.requests).toHaveLength(3);
+
+    store.entries.set(storedKey!, { ...good, expiresAt: nowSeconds + 31 });
+    await call(scoped);
+    expect(endpoint.requests).toHaveLength(3);
+  });
+
+  it('returns a token issued with less than 30 seconds left, and requests a new one on the next call', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Math.floor(Date.now() / 1000) * 1000);
+    const endpoint = useEndpoint('client_credentials', { expiresIn: 20 });
+    const store = new RecordingStore();
+    const scoped = await scopedFor(makeClient({ tokenStore: store }));
+
+    await expect(call(scoped)).resolves.toBeDefined();
+    await expect(call(scoped)).resolves.toBeDefined();
+
     expect(endpoint.requests).toHaveLength(2);
   });
 });

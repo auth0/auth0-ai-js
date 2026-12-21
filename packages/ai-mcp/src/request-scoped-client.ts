@@ -4,7 +4,7 @@ import type { OboCacheKeyLayout, OnBehalfOfTokenResult, TokenStore, VerifiedToke
 import { warn } from './diagnostics.js';
 import { DownscopedTokenError, InsufficientScopeError, UnauthenticatedError } from './errors.js';
 import type { SingleFlight } from './single-flight.js';
-import { EXPIRY_BUFFER_SECONDS, KEYED_CLAIMS } from './token-cache.js';
+import { KEYED_CLAIMS, MIN_REMAINING_LIFETIME_SECONDS } from './token-cache.js';
 import type { TokenCache } from './token-cache.js';
 import type {
   ClientCredentialsOptions,
@@ -137,7 +137,7 @@ type TokenOperation = 'on_behalf_of' | 'client_credentials' | 'connection';
 
 /**
  * Rejects a token the authorization server issued that is expired or about to expire (within
- * {@link EXPIRY_BUFFER_SECONDS}), or that came back without a usable expiry, so it is never
+ * {@link MIN_REMAINING_LIFETIME_SECONDS}), or that came back without a usable expiry, so it is never
  * returned to tool code. The failure carries the generic message and a diagnostic `cause` that
  * holds no token data and says which of the two happened. The same line is written with
  * `console.warn` (operation name only), because the generic error alone does not tell an
@@ -155,8 +155,8 @@ function assertNotExpired(expiresAt: number, operation: TokenOperation): void {
     warn(`${reason} Operation: ${operation}.`);
     throw withCause(new Error(GENERIC_FAILURE_MESSAGE), new Error(reason));
   }
-  if (expiresAt <= Math.floor(Date.now() / 1000) + EXPIRY_BUFFER_SECONDS) {
-    const reason = `The token endpoint issued a token that is already expired or expires within ${EXPIRY_BUFFER_SECONDS} seconds.`;
+  if (expiresAt <= Math.floor(Date.now() / 1000) + MIN_REMAINING_LIFETIME_SECONDS) {
+    const reason = `The token endpoint issued a token that is already expired or expires within ${MIN_REMAINING_LIFETIME_SECONDS} seconds.`;
     warn(`${reason} Operation: ${operation}.`);
     throw withCause(new Error(GENERIC_FAILURE_MESSAGE), new Error(reason));
   }
@@ -382,7 +382,7 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
   };
 
   /**
-   * Rejects a caller whose own token is expired or within {@link EXPIRY_BUFFER_SECONDS} of
+   * Rejects a caller whose own token is expired or within {@link MIN_REMAINING_LIFETIME_SECONDS} of
    * expiry. A stored connection token is served without asking the tenant, so this is the
    * only check that the caller still holds a valid token. It also covers a caller that joins
    * another caller's request of the same session. It does not run when nothing is cached and
@@ -396,7 +396,7 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
     // `buildPrincipal` already sets `expiresAt` to `exp`, so the two agree. Both are read as a
     // defensive check against a principal and claims that ever diverge.
     const earliest = Math.min(...expiries);
-    if (!Number.isFinite(earliest) || earliest <= Math.floor(Date.now() / 1000) + EXPIRY_BUFFER_SECONDS) {
+    if (!Number.isFinite(earliest) || earliest <= Math.floor(Date.now() / 1000) + MIN_REMAINING_LIFETIME_SECONDS) {
       throw new UnauthenticatedError('Access token has expired.');
     }
   };

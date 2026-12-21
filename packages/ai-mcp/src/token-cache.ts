@@ -15,13 +15,22 @@ import type { ClientCredentialsTokenResult, ConnectionTokenResult } from './type
  */
 
 /**
- * Seconds before its expiry at which a token already counts as expired. It is the margin the
- * core client's cache uses when it decides whether a stored On Behalf Of token can be served,
- * and the margin the request-scoped client applies to every issued token, so a token this
- * package returns is never one the cache would refuse a moment later. It also covers the time
- * the tool needs to use the token before the downstream API checks it.
+ * Seconds before its expiry at which a stored token no longer counts as usable, so the cache
+ * reads it as a miss and a new token is requested. It aligns with the margin of the core
+ * On Behalf Of cache in `@auth0/auth0-api-js` 1.8.0 and with `auth0-api-python`, both 30
+ * seconds. A shorter margin lets a token with a few seconds left lapse while a slow downstream
+ * call is still in flight. It applies to the cache read only; see
+ * {@link MIN_REMAINING_LIFETIME_SECONDS} for the checks on issued and caller tokens.
  */
-export const EXPIRY_BUFFER_SECONDS = 5;
+export const EXPIRY_BUFFER_SECONDS = 30;
+
+/**
+ * Seconds a freshly issued token, or the caller's own token, must still be valid. It is
+ * deliberately smaller than {@link EXPIRY_BUFFER_SECONDS}: a tenant may legitimately issue
+ * short-lived tokens, and those are returned to the tool, they are just not served from the
+ * cache again.
+ */
+export const MIN_REMAINING_LIFETIME_SECONDS = 5;
 
 /**
  * Milliseconds a store read may take before it counts as a miss. A store that never answers
