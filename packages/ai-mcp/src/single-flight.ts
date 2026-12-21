@@ -15,6 +15,11 @@
 export class SingleFlight<T> {
   readonly #inFlight = new Map<string, Promise<T>>();
 
+  /** True while an operation for `key` is in flight, so a call to {@link run} now would join it. */
+  has(key: string): boolean {
+    return this.#inFlight.has(key);
+  }
+
   /**
    * Runs `fn` unless an operation for `key` is already in flight, in which case the
    * in-flight promise is returned instead.

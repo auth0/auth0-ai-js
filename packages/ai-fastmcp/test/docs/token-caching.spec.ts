@@ -104,16 +104,16 @@ describe("TokenCaching.md: turning the cache on", () => {
 });
 
 describe("TokenCaching.md: what is cached", () => {
-  it("caches On Behalf Of results and not client credentials tokens", async () => {
+  it("caches On Behalf Of and client credentials results", async () => {
     const auth = adapter({ tokenStore: new MemoryIndexedTokenStore() });
     const session = await sessionFor(auth, await tokenFor());
     await session.mcpClient.getClientCredentialsToken({ audience: API, scope: "api:read" });
     await session.mcpClient.getClientCredentialsToken({ audience: API, scope: "api:read" });
-    expect(rig().tenant.auth0.state.clientCredentialsCount).toBe(2);
+    expect(rig().tenant.auth0.state.clientCredentialsCount).toBe(1);
     await session.mcpClient.getTokenOnBehalfOf({ audience: API, scope: "api:read" });
     await session.mcpClient.getTokenOnBehalfOf({ audience: API, scope: "api:read" });
     expect(count()).toBe(1);
-    documented("TokenCaching.md", "**On Behalf Of results** go into the store. Client credentials tokens do not");
+    documented("TokenCaching.md", "**On Behalf Of, client credentials and Token Vault results** go into the store.");
   });
 
   it("keeps callers apart: one caller never receives a token exchanged for another", async () => {
