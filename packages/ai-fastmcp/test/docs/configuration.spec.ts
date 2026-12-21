@@ -133,8 +133,8 @@ describe("Configuration.md: the three ways to configure the client", () => {
       { organizationPolicy: "required", organizationId: "org_1" },
       { requestTimeoutMs: 2000 },
       { requireClientId: true },
-      { telemetry: { enabled: false } },
-      { telemetry: { name: "my-server", version: "1.0.0" } },
+      { cacheClientCredentials: false },
+      { cacheConnectionTokens: false },
       { apiClient: new ApiClient({ domain: DOMAIN, audience: "https://mcp.example.com/mcp" }) },
     ];
     for (const extra of options) {
@@ -142,7 +142,7 @@ describe("Configuration.md: the three ways to configure the client", () => {
     }
     documented(
       "Configuration.md",
-      "`tokenStore`, `scopeMatching`, `organizationPolicy`, `organizationId`, `requestTimeoutMs`, `requireClientId`, `telemetry` and `apiClient`",
+      "`tokenStore`, `cacheClientCredentials`, `cacheConnectionTokens`, `scopeMatching`, `organizationPolicy`, `organizationId`, `requestTimeoutMs`, `requireClientId` and `apiClient`",
     );
   });
 
@@ -478,7 +478,7 @@ describe("Configuration.md: the table of all options", () => {
     };
     const text = guideText("Configuration.md");
     const table = text.slice(text.indexOf("## All options"));
-    for (const name of [...Object.keys(adapterOptions), "client", "domain", "audience", "clientId", "clientSecret", "tokenStore", "scopeMatching", "organizationPolicy", "organizationId", "requestTimeoutMs", "requireClientId", "apiClient"]) {
+    for (const name of [...Object.keys(adapterOptions), "client", "domain", "audience", "clientId", "clientSecret", "tokenStore", "cacheClientCredentials", "cacheConnectionTokens", "scopeMatching", "organizationPolicy", "organizationId", "requestTimeoutMs", "requireClientId", "apiClient"]) {
       expect(table, name).toContain(`\`${name}\``);
     }
   });

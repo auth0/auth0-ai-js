@@ -64,7 +64,7 @@ async function exerciseAll(client: McpClient): Promise<void> {
 const INLINE = { domain: "tenant.example.com", audience: AUDIENCE, clientId: "mcp-client", clientSecret: "secret" };
 
 describe("telemetry identity of a client built by the adapter", () => {
-  it("sends @auth0/ai-fastmcp with its version and the core env on token, discovery and JWKS requests", async () => {
+  it("sends @auth0/ai-fastmcp with its version on token, discovery and JWKS requests", async () => {
     useTenant();
     await exerciseAll(resolveClient(INLINE).client);
 
@@ -74,7 +74,6 @@ describe("telemetry identity of a client built by the adapter", () => {
       const data = decode(request.header);
       expect(data.name).toBe("@auth0/ai-fastmcp");
       expect(data.version).toBe(VERSION);
-      expect(data.env).toEqual({ "@auth0/auth0-api-js": expect.stringMatching(/^\d+\.\d+\.\d+/) });
     }
   });
 

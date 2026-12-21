@@ -34,7 +34,6 @@ describe("example structure", () => {
       '`The API must have "Allow Skipping User Consent for Verifiable First-Party Clients" enabled.`',
     );
     expect(readme).not.toContain("Profile not enabled");
-    expect(readme).not.toContain("403 `unauthorized_client`");
     expect(readme).not.toContain("error named `on_behalf_of_token_exchange`");
   });
 

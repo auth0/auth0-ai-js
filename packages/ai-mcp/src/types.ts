@@ -116,18 +116,18 @@ export type ConnectionTokenResult = Awaited<ReturnType<ApiClient['getAccessToken
  * including the Authorization header, as `ctx.http.req`; tool code must not log or
  * forward it.
  *
- * Every method rejects a token that is already expired or expires within 30 seconds, so tool
- * code never receives one it cannot use. With a `tokenStore`, the core client caches the results of all three token
- * methods. Without a store, each call goes to the tenant, so a tool that calls one in a loop
- * makes one token request per call: keep the result in the tool for as long as it is valid
- * if that matters.
+ * Every method rejects a token that is already expired or expires within 5 seconds, so tool
+ * code never receives one it cannot use. All three token methods are cached through the
+ * `tokenStore` option, and without a store each call makes one token request. Client
+ * credentials and connection tokens are not cached when the client was built with your own
+ * `apiClient`. The cache is automatic for both, and each can be switched off for the whole client with `cacheClientCredentials` and `cacheConnectionTokens`: there is no per-call option.
  */
 export interface RequestScopedMcpClient {
   /** Exchanges the caller's token for a token to a downstream API. */
   getTokenOnBehalfOf(options: OnBehalfOfOptions): Promise<OnBehalfOfTokenResult>;
-  /** Obtains a token for this server using its own client credentials. Cached when a `tokenStore` is set. */
+  /** Obtains a token for this server using its own client credentials. Cached in `tokenStore`, shared by all callers. */
   getClientCredentialsToken(options: ClientCredentialsOptions): Promise<ClientCredentialsTokenResult>;
-  /** Obtains a token for a third-party service linked to the caller through a connection. Cached per caller when a `tokenStore` is set. */
+  /** Obtains a token for a third-party service linked to the caller through a connection. Cached in `tokenStore`, per caller. */
   getTokenForConnection(options: TokenForConnectionOptions): Promise<ConnectionTokenResult>;
   /** Returns the identity of the caller this client is bound to. */
   getPrincipal(): Principal;
@@ -152,13 +152,30 @@ export interface McpClientOptions {
   /** Client secret of the application used for token exchanges. */
   clientSecret?: string;
   /**
-   * Cache for exchanged tokens. Omit it to exchange on every call. Must be an
+   * Cache for On Behalf Of, client credentials and Token Vault tokens. Omit it to request a
+   * token on every call. The two last kinds are cached automatically whenever a store is set,
+   * under their own key prefixes, unless you turn a kind off with `cacheClientCredentials` or
+   * `cacheConnectionTokens`, and not when you pass your own `apiClient`. Token Vault
+   * entries are your users' provider tokens and client credentials entries are this server's
+   * own token, so wrap a shared store with `createEncryptedTokenStore`. Must be an
    * {@link IndexedTokenStore} when `scopeMatching` is `'non_strict'`: `createMcpClient`
    * throws `InvalidConfigurationError` at construction otherwise. That check is skipped
    * when you pass your own `apiClient`, because its matching mode cannot be read; the
    * core client then throws on the first token request.
    */
   tokenStore?: TokenStore | IndexedTokenStore;
+  /**
+   * Whether client credentials tokens are cached in `tokenStore`. Set it to `false` to keep
+   * this server's own token out of the store. Has no effect without a `tokenStore`.
+   * @defaultValue `true`
+   */
+  cacheClientCredentials?: boolean;
+  /**
+   * Whether Token Vault (connection) tokens are cached in `tokenStore`. Set it to `false` to
+   * keep your users' provider tokens out of the store. Has no effect without a `tokenStore`.
+   * @defaultValue `true`
+   */
+  cacheConnectionTokens?: boolean;
   /**
    * How a cached token is matched against a request. `'non_strict'` needs an
    * indexed `tokenStore`; see {@link McpClientOptions.tokenStore}.
@@ -209,8 +226,7 @@ export interface McpClientOptions {
   requestTimeoutMs?: number;
   /**
    * The identity this client reports to Auth0 in the `Auth0-Client` header of its token,
-   * discovery and JWKS requests: the package name and version, and the version of the core
-   * library (added by the core library). The header carries no tenant, token or user data.
+   * discovery and JWKS requests: the package name and version. The header carries no tenant, token or user data.
    * It is on by default. Leave this unset unless you need to opt out with
    * `{ enabled: false }`, which sends no header, or to report your own `{ name, version }`.
    * Combining it with `apiClient` makes `createMcpClient` throw `InvalidConfigurationError`:
@@ -224,7 +240,9 @@ export interface McpClientOptions {
    * `scopeMatching`, `organizationPolicy`, `organizationId`, `dpop`, `requestTimeoutMs` or `telemetry` makes
    * `createMcpClient` throw `InvalidConfigurationError`, so no setting is silently
    * ignored: configure those on the client you pass in. `tokenStore` is still honoured
-   * because it is supplied per call. The client is not exposed on the returned
+   * for On Behalf Of because it is supplied per call. Client credentials and Token Vault tokens
+   * are then not cached, because their keys need the client id, which this package cannot read
+   * from the client you pass in. The client is not exposed on the returned
    * `McpClient`.
    */
   apiClient?: ApiClient;

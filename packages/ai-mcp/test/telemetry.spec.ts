@@ -68,7 +68,7 @@ async function exerciseAll(client: McpClient): Promise<void> {
 }
 
 describe('telemetry identity', () => {
-  it('sends the wrapper name and version, and the core env, on token, discovery and JWKS requests', async () => {
+  it('sends the wrapper name and version on token, discovery and JWKS requests', async () => {
     await exerciseAll(makeClient());
 
     expect(new Set(seen.map((s) => s.kind))).toEqual(new Set(['discovery', 'jwks', 'token']));
@@ -77,7 +77,6 @@ describe('telemetry identity', () => {
       const data = decode(request.header);
       expect(data.name).toBe('@auth0/ai-mcp');
       expect(data.version).toBe(VERSION);
-      expect(data.env).toEqual({ '@auth0/auth0-api-js': expect.stringMatching(/^\d+\.\d+\.\d+/) });
     }
   });
 

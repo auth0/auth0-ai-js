@@ -2,7 +2,7 @@
 
 Errors fall into three groups: the classes this package exports, errors from the core client that pass through it, and configuration errors thrown when you create a client or handler.
 
-All authentication errors extend `AuthError`, which carries a `code`, an optional `statusCode` and optional `headers`. `@auth0/ai-mcp` re-exports `AuthError` and `InvalidConfigurationError` from `@auth0/auth0-api-js`. Import them from `@auth0/ai-mcp` for `instanceof` checks, because a class imported from a second copy of the core package does not match the errors this package throws.
+All authentication errors extend `AuthError`, which carries a `code`, an optional `statusCode` and optional `headers`. `@auth0/ai-mcp` re-exports `AuthError`, `InvalidConfigurationError`, `MissingOrganizationError`, `OrganizationNotAllowedError` and `VerifyAccessTokenError` from `@auth0/auth0-api-js`. Import them from `@auth0/ai-mcp` for `instanceof` checks, because a class imported from a second copy of the core package does not match the errors this package throws.
 
 ## Errors exported by `@auth0/ai-mcp`
 
@@ -37,7 +37,7 @@ Messages are generic by design:
 | `InsufficientScopeError` or `DownscopedTokenError` escaping a custom `createMcpHandler` handler | 403 | `insufficient_scope` |
 | Anything else thrown by your handler, including core and network errors | 500 | none, generic body |
 
-Only this package's three error classes become client-facing failures when they escape your handler. A failed token exchange, an exchange or connection result that is expired or expires within 30 seconds, or a `ForeignCallerError` is an internal error: the client gets a generic 500 and `onError` receives the real error. That includes an exchange that exceeds `requestTimeoutMs`. This describes a custom `createMcpHandler` handler. Under `createMcpSdkHandler` and `createNodeMcpHandler` these errors never escape the tool (see the next paragraph), so there is no 500 and `onError` is not called. A discovery or JWKS fetch that exceeds `requestTimeoutMs` is different: core reports it as a failed token verification, so that request currently gets 401 `invalid_token`.
+Only this package's three error classes become client-facing failures when they escape your handler. A failed token exchange, an exchange or connection result that is expired or expires within five seconds, or a `ForeignCallerError` is an internal error: the client gets a generic 500 and `onError` receives the real error. That includes an exchange that exceeds `requestTimeoutMs`. This describes a custom `createMcpHandler` handler. Under `createMcpSdkHandler` and `createNodeMcpHandler` these errors never escape the tool (see the next paragraph), so there is no 500 and `onError` is not called. A discovery or JWKS fetch that exceeds `requestTimeoutMs` is different: core reports it as a failed token verification, so that request currently gets 401 `invalid_token`.
 
 With the official MCP SDK's `McpServer` (`createMcpSdkHandler` and `createNodeMcpHandler`), the SDK turns an error thrown inside a tool callback into a tool result with `isError: true` and the error's own message, unchanged, so the error does not reach the handler and the HTTP status stays 200. The message is generic for the errors this package throws and for errors from the request-scoped client. That includes `DownscopedTokenError` from a downscoped exchange. An error thrown by your own tool code reaches the caller with whatever message you gave it. Catch errors in the tool when you want control over the message.
 

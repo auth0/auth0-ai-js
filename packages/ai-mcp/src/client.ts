@@ -2,7 +2,6 @@ import { ApiClient, InvalidConfigurationError } from '@auth0/auth0-api-js';
 import type {
   IndexedTokenStore,
   OnBehalfOfTokenResult,
-  TokenSet,
   TokenStore,
   VerifiedToken,
   VerifyAccessTokenOptions,
@@ -11,15 +10,10 @@ import { UnauthenticatedError } from './errors.js';
 import { buildPrincipal } from './principal.js';
 import { createRequestScopedClient } from './request-scoped-client.js';
 import { SingleFlight } from './single-flight.js';
+import { createTokenCache } from './token-cache.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS, assertValidTimeout, createTimeoutFetch } from './timeout-fetch.js';
 import { PACKAGE_NAME, VERSION } from './version.js';
-import type {
-  ConnectionTokenResult,
-  McpClientOptions,
-  Principal,
-  RequestScopedMcpClient,
-} from './types.js';
-import { withFailureReport } from './store-failure-report.js';
+import type { McpClientOptions, Principal, RequestScopedMcpClient } from './types.js';
 
 /**
  * An opaque handle for a caller whose access token has been verified by an
@@ -176,18 +170,21 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   const tokenStore = options.tokenStore;
   // One per client: request-scoped clients of this client share concurrent exchanges.
   const exchanges = new SingleFlight<OnBehalfOfTokenResult>();
-  const clientCredentialsFlights = new SingleFlight<TokenSet>();
-  const connectionFlights = new SingleFlight<ConnectionTokenResult>();
-  // What the core client caches all three kinds of token in. It is the caller's store behind a
-  // thin layer that reports a failing store once per kind and keeps its index methods. The core client
-  // treats a failed read as a miss and a failed write as nothing to cache.
-  const cacheStore = tokenStore === undefined ? undefined : withFailureReport(tokenStore);
   const exchangeIdentity = {
     tenant: options.domain,
     clientId: options.clientId,
     audience: options.audience,
     layout: options.scopeMatching === 'non_strict' ? ('index' as const) : ('strict' as const),
   };
+  // Caches client credentials and Token Vault tokens in the same store. It needs the client id
+  // in every key, which a supplied `apiClient` does not reveal, so that case caches nothing.
+  const tokenCache = createTokenCache({
+    store: tokenStore,
+    tenant: options.domain,
+    clientId: options.clientId,
+    clientCredentials: options.cacheClientCredentials,
+    connection: options.cacheConnectionTokens,
+  });
   // Maps each handle this client issued to the token the core client verified. Without a
   // store the core client only compares token strings and never re-verifies, so a handle
   // this client did not issue must never reach it. The core claims object is stored as
@@ -226,10 +223,8 @@ export function createMcpClient(options: McpClientOptions): McpClient {
         principal: caller.principal,
         verified,
         exchanges,
-        clientCredentialsFlights,
-        connectionFlights,
-        ...(cacheStore !== undefined && { cacheStore }),
         exchangeIdentity,
+        tokenCache,
       });
     },
   };

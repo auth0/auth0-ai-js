@@ -1,17 +1,11 @@
 import * as core from '@auth0/auth0-api-js';
-import {
-  ApiClient,
-  AuthError,
-  buildClientCredentialsCacheKey,
-  buildConnectionCacheKey,
-  buildOboTokenKey,
-  normalizeScopes,
-  VerifyAccessTokenError,
-} from '@auth0/auth0-api-js';
-import type { OboCacheKeyLayout, OnBehalfOfTokenResult, TokenSet, TokenStore, VerifiedToken } from '@auth0/auth0-api-js';
+import { ApiClient, AuthError, buildOboTokenKey, normalizeScopes, VerifyAccessTokenError } from '@auth0/auth0-api-js';
+import type { OboCacheKeyLayout, OnBehalfOfTokenResult, TokenStore, VerifiedToken } from '@auth0/auth0-api-js';
 import { warn } from './diagnostics.js';
 import { DownscopedTokenError, InsufficientScopeError, UnauthenticatedError } from './errors.js';
 import type { SingleFlight } from './single-flight.js';
+import { EXPIRY_BUFFER_SECONDS, KEYED_CLAIMS } from './token-cache.js';
+import type { TokenCache } from './token-cache.js';
 import type {
   ClientCredentialsOptions,
   ClientCredentialsTokenResult,
@@ -26,7 +20,7 @@ import type {
 export interface RequestScopedClientInit {
   /** The core client that performs the token operations. */
   readonly apiClient: ApiClient;
-  /** Cache for exchanged tokens, used by the core client, or `undefined` to request on every call. */
+  /** Cache for exchanged tokens, or `undefined` to exchange on every call. */
   readonly tokenStore: TokenStore | undefined;
   /** The caller's identity. */
   readonly principal: Principal;
@@ -38,22 +32,18 @@ export interface RequestScopedClientInit {
    */
   readonly exchanges: SingleFlight<OnBehalfOfTokenResult>;
   /**
-   * Like `exchanges`, for client credentials grants and Token Vault requests. Used only when
-   * a `tokenStore` is set. When omitted, those calls are never shared.
-   */
-  readonly clientCredentialsFlights?: SingleFlight<TokenSet>;
-  readonly connectionFlights?: SingleFlight<ConnectionTokenResult>;
-  /**
-   * The store handed to the core client for every token operation: `tokenStore` wrapped so a
-   * failing store is reported once per kind. Defaults to `tokenStore` itself.
-   */
-  readonly cacheStore?: TokenStore;
-  /**
    * What the parent client fixes for every exchange it performs. These never differ
    * between request-scoped clients of one parent, and are part of the de-duplication key
    * so the key stays a superset of what the core cache distinguishes.
    */
   readonly exchangeIdentity: ExchangeIdentity;
+  /**
+   * Caches client credentials and Token Vault tokens in `tokenStore`, shared by every
+   * request-scoped client of the same parent. `undefined` when there is no store, or when the
+   * parent client does not know its own client id (a supplied `apiClient`): those two token
+   * operations then go to the tenant on every call.
+   */
+  readonly tokenCache?: TokenCache | undefined;
 }
 
 /** The parent client's side of an exchange: who performs it and how scopes are matched. */
@@ -66,14 +56,6 @@ export interface ExchangeIdentity {
   readonly audience: string;
   /** The scope matching layout the core client caches under. */
   readonly layout: OboCacheKeyLayout;
-}
-
-const KEYED_CLAIMS = ['iss', 'client_id', 'azp', 'sub', 'org_id', 'sid', 'jti'] as const;
-
-/** True when a claim the keys are built from is present but is not a string. */
-function hasUnkeyableClaims(verified: VerifiedToken): boolean {
-  const claims = verified.claims as Record<string, unknown>;
-  return KEYED_CLAIMS.some((name) => claims[name] !== undefined && typeof claims[name] !== 'string');
 }
 
 /**
@@ -93,9 +75,10 @@ async function flightKey(
   audience: string,
   scope: string | undefined
 ): Promise<string | undefined> {
+  const claims = verified.claims as Record<string, unknown>;
   // The key encoding reads a non-string claim as absent, so such a token could collide with
   // a different identity. Exchange it alone.
-  if (hasUnkeyableClaims(verified)) {
+  if (KEYED_CLAIMS.some((name) => claims[name] !== undefined && typeof claims[name] !== 'string')) {
     return undefined;
   }
   return buildOboTokenKey({
@@ -107,63 +90,6 @@ async function flightKey(
     requestedAudience: audience,
     scope,
   });
-}
-
-/**
- * The key that lets concurrent client credentials grants share one request, from the core
- * client's own key builder, or `undefined` when the request cannot be keyed (no client id, as
- * with a pre-built core client, or a value the builder refuses). Such a request is made alone
- * and the core client reports any invalid input itself.
- */
-async function clientCredentialsFlightKey(
-  identity: ExchangeIdentity,
-  audience: string,
-  scope: string | undefined
-): Promise<string | undefined> {
-  if (identity.clientId === undefined) return undefined;
-  try {
-    return await buildClientCredentialsCacheKey({
-      exchangeTenant: identity.tenant,
-      exchangeClientId: identity.clientId,
-      audience,
-      scope,
-    });
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The key that lets concurrent Token Vault requests of one caller share one request. It is
- * built from the verified claims the core client caches under, so two requests that core
- * would cache separately never share a flight. `undefined` when core would not cache the
- * request either (no usable `sub`, an unkeyable claim, no client id).
- */
-async function connectionFlightKey(
-  identity: ExchangeIdentity,
-  verified: VerifiedToken,
-  connection: string,
-  loginHint: string | undefined
-): Promise<string | undefined> {
-  if (identity.clientId === undefined) return undefined;
-  // Checked here rather than left to the core builder: a non-string claim is read as absent
-  // by the key encoding, so such a token could collide with a different identity, and a
-  // token without a string `sub` has no user to key on. Either request is made alone.
-  if (hasUnkeyableClaims(verified) || typeof (verified.claims as Record<string, unknown>)['sub'] !== 'string') {
-    return undefined;
-  }
-  try {
-    return await buildConnectionCacheKey({
-      exchangeTenant: identity.tenant,
-      exchangeClientId: identity.clientId,
-      exchangeAudience: identity.audience,
-      verified,
-      connection,
-      loginHint,
-    });
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -206,18 +132,6 @@ function withCause<T extends Error>(error: T, cause: unknown): T {
   return error;
 }
 
-/**
- * Seconds before its expiry at which an issued token already counts as expired. The value is
- * meant to match the expiry buffer of the core client's cache, so a token this package returns
- * is never one the cache would refuse a moment later. That buffer is 30 seconds only in core
- * builds that include the change from auth0/auth0-auth-js#347; the published 1.7.0 and
- * 1.8.0-beta.0 releases use 5 seconds. The margin also covers the time the tool needs to use
- * the token before the downstream API checks it. The core client does not export its constant,
- * so the value is repeated here; the boundary tests (29, 30 and 31 seconds) run against the
- * installed core client and fail if the two differ.
- */
-const EXPIRY_BUFFER_SECONDS = 30;
-
 /** Which token operation produced a result, for diagnostics only. */
 type TokenOperation = 'on_behalf_of' | 'client_credentials' | 'connection';
 
@@ -230,8 +144,10 @@ type TokenOperation = 'on_behalf_of' | 'client_credentials' | 'connection';
  * operator why a call failed. `expiresAt` is epoch seconds, the convention of the core client.
  * The core client computes it from `expires_in`, so a response without that field arrives here
  * as `NaN`.
- * The core client stores a result only when it is fresh by the same margin, and its cache
- * treats an expired entry as a miss, so an expired entry is never served.
+ * The core client stores an On Behalf Of result before this check runs and its cache treats an
+ * expired entry as a miss, so an expired entry may remain in a store but is never served. The
+ * client credentials and connection caches of this package are the other way round: they write
+ * only after this check passed.
  */
 function assertNotExpired(expiresAt: number, operation: TokenOperation): void {
   if (!Number.isFinite(expiresAt)) {
@@ -321,7 +237,7 @@ function copyHttpDetails(from: unknown, to: Error & { code?: string; statusCode?
  *
  * The one exception is a core `VerifyAccessTokenError`, which becomes an
  * {@link UnauthenticatedError}. Core raises it only when a token store is configured and the
- * caller's token has expired or is within 30 seconds of expiring. An error whose class is
+ * caller's token has expired or is within five seconds of expiring. An error whose class is
  * not exported by the core package, and any non-core error (network failures, for example),
  * becomes a plain `AuthError` or `Error`, so no foreign prototype runs on the copy. Each call
  * returns a new instance.
@@ -334,8 +250,8 @@ export function sanitizeTokenError(error: unknown): Error {
   ) {
     return error;
   }
-  // With a token store configured, the core client re-checks the caller's verified claims before
-  // it reads the cache and refuses a token that is expired or within 30 seconds of expiry.
+  // With a token store configured, core 1.7.0 re-checks the caller's verified claims before it
+  // reads the cache and refuses a token that is expired or within five seconds of expiry.
   // Those claims come from this server's own ingress check, so the only way to fail here is a
   // caller token that ran out while the request was being handled. That is the caller's
   // credential, not a server fault, so it surfaces as the package's 401 rather than as an
@@ -379,9 +295,7 @@ export function sanitizeTokenError(error: unknown): Error {
  * @returns A frozen client that always acts for the given caller.
  */
 export function createRequestScopedClient(init: RequestScopedClientInit): RequestScopedMcpClient {
-  const { apiClient, tokenStore, principal, verified, exchanges, exchangeIdentity } = init;
-  const { clientCredentialsFlights, connectionFlights } = init;
-  const cacheStore = init.cacheStore ?? tokenStore;
+  const { apiClient, tokenStore, principal, verified, exchanges, exchangeIdentity, tokenCache } = init;
 
   const exchange = (options: OnBehalfOfOptions) =>
     apiClient.getTokenOnBehalfOf(
@@ -390,7 +304,7 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
         audience: options.audience,
         ...(options.scope !== undefined && { scope: options.scope }),
       },
-      { ...(cacheStore !== undefined && { store: cacheStore }), verified }
+      { ...(tokenStore !== undefined && { store: tokenStore }), verified }
     );
 
   /** Runs an operation and rethrows any failure as a sanitized error. */
@@ -400,6 +314,140 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
     } catch (error) {
       throw sanitizeTokenError(error);
     }
+  };
+
+  /** Requests a client credentials token from the tenant and rejects one that is unusable. */
+  const issueClientCredentials = async (options: ClientCredentialsOptions): Promise<ClientCredentialsTokenResult> => {
+    const issued = await apiClient.getClientCredentialsToken({
+      audience: options.audience,
+      ...(options.scope !== undefined && { scope: options.scope }),
+    });
+    assertNotExpired(issued.expiresAt, 'client_credentials');
+    // RFC 6749 section 5.1: an absent `scope` means the grant equals the request, while an
+    // empty string means nothing was granted. `??` keeps those two apart; `||` would not.
+    return { ...issued, grantedScopes: normalizeScopes(issued.scope ?? options.scope ?? '') };
+  };
+
+  /**
+   * Serves a client credentials token from the store when it holds a fresh one that covers the
+   * request, and otherwise requests one. The credentials belong to this server, so the entry is
+   * shared by every caller; the key holds no caller identity.
+   *
+   * A token is written only after it passed the expiry check and only when its grant covers the
+   * request, so a narrowed grant (which the caller is refused) is never stored for a later call
+   * to receive. An entry that does not cover the request, which only a store that was written
+   * to by something else can hold, is a miss.
+   */
+  const cachedClientCredentials = async (
+    cache: TokenCache,
+    options: ClientCredentialsOptions
+  ): Promise<ClientCredentialsTokenResult> => {
+    const key = await cache.clientCredentialsKey(options.audience, options.scope);
+    if (key === undefined) return issueClientCredentials(options);
+
+    const hit = await cache.read(key);
+    if (hit !== undefined && covers(options.scope, hit.grantedScopes)) {
+      return {
+        accessToken: hit.accessToken,
+        expiresAt: hit.expiresAt,
+        ...(hit.scope !== undefined && { scope: hit.scope }),
+        ...(hit.tokenType !== undefined && { tokenType: hit.tokenType }),
+        grantedScopes: hit.grantedScopes,
+      };
+    }
+
+    // Concurrent identical requests share one grant. The outcome is not remembered once it
+    // settles, so a failure is retried by the next call.
+    const shared = await cache.clientCredentialsFlights.run(key, async () => {
+      const issued = await issueClientCredentials(options);
+      // Not awaited: the shared request must settle whether or not the store answers.
+      if (covers(options.scope, issued.grantedScopes)) cache.write(key, issued);
+      return issued;
+    });
+    // Each caller gets its own copy.
+    return { ...shared, grantedScopes: [...shared.grantedScopes] };
+  };
+
+  /** Requests a connection token from the tenant and rejects one that is unusable. */
+  const issueConnectionToken = async (options: TokenForConnectionOptions): Promise<ConnectionTokenResult> => {
+    const issued = await apiClient.getAccessTokenForConnection({
+      connection: options.connection,
+      accessToken: verified.accessToken,
+      ...(options.loginHint !== undefined && {
+        loginHint: options.loginHint,
+      }),
+    });
+    assertNotExpired(issued.expiresAt, 'connection');
+    return issued;
+  };
+
+  /**
+   * Rejects a caller whose own token is expired or within {@link EXPIRY_BUFFER_SECONDS} of
+   * expiry. A stored connection token is served without asking the tenant, so this is the
+   * only check that the caller still holds a valid token. It also covers a caller that joins
+   * another caller's request of the same session. It does not run when nothing is cached and
+   * nobody else is requesting, so a call that has to go to the tenant is judged by Auth0, as it
+   * is without a store. Both the principal's expiry and the `exp`
+   * claim count, whichever is earlier.
+   */
+  const assertCallerNotExpired = (): void => {
+    const exp = (verified.claims as Record<string, unknown>)['exp'];
+    const expiries = [principal.expiresAt, ...(typeof exp === 'number' ? [exp] : [])];
+    // `buildPrincipal` already sets `expiresAt` to `exp`, so the two agree. Both are read as a
+    // defensive check against a principal and claims that ever diverge.
+    const earliest = Math.min(...expiries);
+    if (!Number.isFinite(earliest) || earliest <= Math.floor(Date.now() / 1000) + EXPIRY_BUFFER_SECONDS) {
+      throw new UnauthenticatedError('Access token has expired.');
+    }
+  };
+
+  /**
+   * Serves a Token Vault token from the store when it holds a fresh one for this caller,
+   * connection and login hint, and otherwise requests one. The stored token belongs to the
+   * user's account at the provider, so the key holds the caller's identity as the On Behalf Of
+   * key does, and `connection` and `loginHint` of the result always come from the request.
+   *
+   * A caller whose claims cannot be keyed safely is never cached and never shares a request.
+   */
+  const cachedConnectionToken = async (
+    cache: TokenCache,
+    options: TokenForConnectionOptions
+  ): Promise<ConnectionTokenResult> => {
+    const key = await cache.connectionKey(verified, options.connection, options.loginHint);
+    if (key === undefined) return issueConnectionToken(options);
+
+    const fromRequest = (token: {
+      accessToken: string;
+      expiresAt: number;
+      scope?: string | undefined;
+    }): ConnectionTokenResult => ({
+      accessToken: token.accessToken,
+      scope: token.scope,
+      expiresAt: token.expiresAt,
+      connection: options.connection,
+      loginHint: options.loginHint,
+    });
+
+    const hit = await cache.read(key);
+    if (hit !== undefined) {
+      assertCallerNotExpired();
+      return fromRequest(hit);
+    }
+
+    // Joining another caller's request hands this caller a token it did not ask Auth0 for.
+    if (cache.connectionFlights.has(key)) assertCallerNotExpired();
+    const shared = await cache.connectionFlights.run(key, async () => {
+      const issued = await issueConnectionToken(options);
+      // Not awaited: the shared request must settle whether or not the store answers.
+      cache.write(key, {
+        accessToken: issued.accessToken,
+        expiresAt: issued.expiresAt,
+        ...(issued.scope !== undefined && { scope: issued.scope }),
+        grantedScopes: normalizeScopes(issued.scope ?? ''),
+      });
+      return issued;
+    });
+    return fromRequest(shared);
   };
 
   return Object.freeze({
@@ -422,60 +470,20 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
       }),
 
     getClientCredentialsToken: async (options: ClientCredentialsOptions): Promise<ClientCredentialsTokenResult> => {
-      const request = () =>
-        apiClient.getClientCredentialsToken(
-          {
-            audience: options.audience,
-            ...(options.scope !== undefined && { scope: options.scope }),
-          },
-          cacheStore === undefined ? undefined : { store: cacheStore }
-        );
-      const result = await guarded(async () => {
-        // With a store, concurrent identical grants share one request. The grant belongs to
-        // this server, not to the caller, so the key holds no caller data.
-        const key =
-          cacheStore === undefined || clientCredentialsFlights === undefined
-            ? undefined
-            : await clientCredentialsFlightKey(exchangeIdentity, options.audience, options.scope);
-        const shared = key === undefined ? await request() : await clientCredentialsFlights!.run(key, request);
-        // Each caller gets its own copy, so one caller changing its result cannot alter another's.
-        const issued = { ...shared };
-        assertNotExpired(issued.expiresAt, 'client_credentials');
-        return issued;
-      });
-      // RFC 6749 section 5.1: an absent `scope` means the grant equals the request, while an
-      // empty string means nothing was granted. `??` keeps those two apart; `||` would not.
-      const grantedScopes = normalizeScopes(result.scope ?? options.scope ?? '');
+      const result = await guarded(() =>
+        tokenCache?.clientCredentials !== true
+          ? issueClientCredentials(options)
+          : cachedClientCredentials(tokenCache, options)
+      );
       // Thrown outside `guarded`: this error is already sanitized and must keep its own cause.
-      assertServerGrantCovers(options.scope, grantedScopes);
-      return { ...result, grantedScopes };
+      assertServerGrantCovers(options.scope, result.grantedScopes);
+      return result;
     },
 
     getTokenForConnection: (options: TokenForConnectionOptions) =>
-      guarded(async () => {
-        const request = () =>
-          apiClient.getAccessTokenForConnection(
-            {
-              connection: options.connection,
-              accessToken: verified.accessToken,
-              ...(options.loginHint !== undefined && {
-                loginHint: options.loginHint,
-              }),
-            },
-            // The verified claims are the ones the core client produced for this token, so the
-            // cache key and the freshness check rest on checked data and the core client
-            // does not verify the token again.
-            cacheStore === undefined ? undefined : { store: cacheStore, verified }
-          );
-        const key =
-          cacheStore === undefined || connectionFlights === undefined
-            ? undefined
-            : await connectionFlightKey(exchangeIdentity, verified, options.connection, options.loginHint);
-        const shared = key === undefined ? await request() : await connectionFlights!.run(key, request);
-        const issued = { ...shared };
-        assertNotExpired(issued.expiresAt, 'connection');
-        return issued;
-      }),
+      guarded(() =>
+        tokenCache?.connection !== true ? issueConnectionToken(options) : cachedConnectionToken(tokenCache, options)
+      ),
 
     getPrincipal(): Principal {
       return principal;
