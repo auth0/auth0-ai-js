@@ -181,10 +181,7 @@ function coreErrorPrototype(error: Error): object | undefined {
 
 /** True for a fetch `Headers` object, including one created by another implementation of the class. */
 function isHeaders(value: object): value is Headers {
-  return (
-    value instanceof Headers ||
-    (typeof (value as Headers).get === 'function' && typeof (value as Headers).forEach === 'function')
-  );
+  return value instanceof Headers || (typeof (value as Headers).get === 'function' && typeof (value as Headers).forEach === 'function');
 }
 
 /**
