@@ -18,9 +18,13 @@ export function guideNames(): string[] {
     .sort();
 }
 
-/** The README and every guide, as absolute paths. */
+/** The README, the examples and every guide, as absolute paths. */
 export function documentPaths(): string[] {
-  return [path.join(packageDir, "README.md"), ...guideNames().map((name) => path.join(docsDir, name))];
+  return [
+    path.join(packageDir, "README.md"),
+    path.join(packageDir, "EXAMPLES.md"),
+    ...guideNames().map((name) => path.join(docsDir, name)),
+  ];
 }
 
 /** The text of a guide (`"Errors.md"`) or of the README (`"README.md"`). */
