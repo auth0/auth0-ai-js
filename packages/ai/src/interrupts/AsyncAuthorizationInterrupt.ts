@@ -1,5 +1,5 @@
-import { AsyncAuthorizationRequest } from "../authorizers/async-authorization/AsyncAuthorizationRequest";
-import { Auth0Interrupt, Auth0InterruptData } from "./Auth0Interrupt";
+import { AsyncAuthorizationRequest } from "../authorizers/async-authorization/AsyncAuthorizationRequest.js";
+import { Auth0Interrupt, Auth0InterruptData } from "./Auth0Interrupt.js";
 
 export interface WithRequestData {
   request: AsyncAuthorizationRequest;

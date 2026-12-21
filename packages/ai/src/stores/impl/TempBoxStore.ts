@@ -1,6 +1,6 @@
 import { TempBox } from "tempbox";
 
-import { Store } from "../Store";
+import { Store } from "../Store.js";
 
 export class TempBoxStore<T = any> implements Store<T> {
   protected constructor(private readonly store: TempBox) {}

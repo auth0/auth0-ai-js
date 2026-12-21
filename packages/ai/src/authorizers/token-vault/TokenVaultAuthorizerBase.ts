@@ -5,22 +5,22 @@ import {
   TokenResponse,
   TokenSet,
   tokenSetFromTokenResponse,
-} from "../../credentials";
+} from "../../credentials.js";
 import {
   Auth0Interrupt,
   TokenVaultError,
   TokenVaultInterrupt,
-} from "../../interrupts";
-import { resolveParameter } from "../../parameters";
-import { SubStore } from "../../stores";
-import { omit, RequireFields } from "../../util";
-import { ContextGetter, nsFromContext } from "../context";
-import { Auth0ClientParams, Auth0ClientSchema } from "../types";
-import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage";
+} from "../../interrupts/index.js";
+import { resolveParameter } from "../../parameters.js";
+import { SubStore } from "../../stores/index.js";
+import { omit, RequireFields } from "../../util/index.js";
+import { ContextGetter, nsFromContext } from "../context.js";
+import { Auth0ClientParams, Auth0ClientSchema } from "../types.js";
+import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage.js";
 import {
   SUBJECT_TOKEN_TYPES,
   TokenVaultAuthorizerParams,
-} from "./TokenVaultAuthorizerParams";
+} from "./TokenVaultAuthorizerParams.js";
 
 /**
  * Requests authorization to a third party service via Token Vault.

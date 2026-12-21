@@ -1,14 +1,14 @@
-import { AuthorizationDetails, TokenSet } from "../../credentials";
+import { AuthorizationDetails, TokenSet } from "../../credentials.js";
 import {
   AsyncAuthorizationInterrupt,
   AuthorizationPendingInterrupt,
   AuthorizationPollingInterrupt,
-} from "../../interrupts";
-import { AuthorizerToolParameter } from "../../parameters";
-import { Store } from "../../stores";
-import { AuthContext, ToolCallContext } from "../context";
-import { OnAuthorizationRequest } from "../types";
-import { AsyncAuthorizationRequest } from "./AsyncAuthorizationRequest";
+} from "../../interrupts/index.js";
+import { AuthorizerToolParameter } from "../../parameters.js";
+import { Store } from "../../stores/index.js";
+import { AuthContext, ToolCallContext } from "../context.js";
+import { OnAuthorizationRequest } from "../types.js";
+import { AsyncAuthorizationRequest } from "./AsyncAuthorizationRequest.js";
 
 export type AsyncAuthorizerParams<ToolExecuteArgs extends any[]> = {
   /**

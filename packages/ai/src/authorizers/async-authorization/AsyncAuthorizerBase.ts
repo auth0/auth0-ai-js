@@ -2,7 +2,7 @@ import { AuthenticationClient } from "auth0";
 import crypto from "crypto";
 import stableHash from "stable-hash";
 
-import { TokenSet, tokenSetFromTokenResponse } from "../../credentials";
+import { TokenSet, tokenSetFromTokenResponse } from "../../credentials.js";
 import {
   AccessDeniedInterrupt,
   AuthorizationPendingInterrupt,
@@ -10,15 +10,15 @@ import {
   AuthorizationRequestExpiredInterrupt,
   InvalidGrantInterrupt,
   UserDoesNotHavePushNotificationsInterrupt,
-} from "../../interrupts";
-import { resolveParameter } from "../../parameters";
-import { SubStore } from "../../stores";
-import { RequireFields } from "../../util";
-import { ContextGetter, nsFromContext } from "../context";
-import { Auth0ClientParams, Auth0ClientSchema } from "../types";
-import { AsyncAuthorizationRequest } from "./AsyncAuthorizationRequest";
-import { AsyncAuthorizerParams } from "./AsyncAuthorizerParams";
-import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage";
+} from "../../interrupts/index.js";
+import { resolveParameter } from "../../parameters.js";
+import { SubStore } from "../../stores/index.js";
+import { RequireFields } from "../../util/index.js";
+import { ContextGetter, nsFromContext } from "../context.js";
+import { Auth0ClientParams, Auth0ClientSchema } from "../types.js";
+import { AsyncAuthorizationRequest } from "./AsyncAuthorizationRequest.js";
+import { AsyncAuthorizerParams } from "./AsyncAuthorizerParams.js";
+import { asyncLocalStorage, AsyncStorageValue } from "./asyncLocalStorage.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function ensureOpenIdScope(scopes: string[]): string[] {

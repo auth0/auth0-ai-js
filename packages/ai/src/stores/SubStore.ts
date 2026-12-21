@@ -1,4 +1,4 @@
-import { Store } from "./Store";
+import { Store } from "./Store.js";
 
 type StoreOrFactory<T> = Store<T> | (() => Store<T>);
 

@@ -1,7 +1,7 @@
-import { TokenResponse } from "../../credentials";
-import { AuthorizerToolParameter } from "../../parameters";
-import { Store } from "../../stores";
-import { AuthContext } from "../context";
+import { TokenResponse } from "../../credentials.js";
+import { AuthorizerToolParameter } from "../../parameters.js";
+import { Store } from "../../stores/index.js";
+import { AuthContext } from "../context.js";
 
 export enum SUBJECT_TOKEN_TYPES {
   /**

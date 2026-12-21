@@ -1,9 +1,9 @@
-export { Auth0Interrupt } from "./Auth0Interrupt";
+export { Auth0Interrupt } from "./Auth0Interrupt.js";
 
 export {
   TokenVaultInterrupt,
   TokenVaultError,
-} from "./TokenVaultInterrupt";
+} from "./TokenVaultInterrupt.js";
 
 export {
   AsyncAuthorizationInterrupt,
@@ -13,7 +13,7 @@ export {
   AuthorizationPendingInterrupt,
   AuthorizationPollingInterrupt,
   InvalidGrantInterrupt,
-} from "./AsyncAuthorizationInterrupt";
+} from "./AsyncAuthorizationInterrupt.js";
 
-export * as DeviceInterrupts from "./DeviceInterrupts";
-export { DeviceInterrupt } from "./DeviceInterrupts";
+export * as DeviceInterrupts from "./DeviceInterrupts.js";
+export { DeviceInterrupt } from "./DeviceInterrupts.js";

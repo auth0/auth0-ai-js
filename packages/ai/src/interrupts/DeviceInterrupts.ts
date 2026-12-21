@@ -1,5 +1,5 @@
-import { DeviceAuthorizationResponse } from "../authorizers/device-authorizer/DeviceAuthResponse";
-import { Auth0Interrupt, Auth0InterruptData } from "./Auth0Interrupt";
+import { DeviceAuthorizationResponse } from "../authorizers/device-authorizer/DeviceAuthResponse.js";
+import { Auth0Interrupt, Auth0InterruptData } from "./Auth0Interrupt.js";
 
 export interface WithDeviceAuthResponseData {
   response: DeviceAuthorizationResponse;

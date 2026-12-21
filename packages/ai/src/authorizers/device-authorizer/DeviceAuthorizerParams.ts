@@ -1,9 +1,9 @@
-import { TokenSet } from "../../credentials";
-import { DeviceInterrupt } from "../../interrupts/DeviceInterrupts";
-import { Store } from "../../stores";
-import { AuthContext } from "../context";
-import { OnAuthorizationRequest } from "../types";
-import { DeviceAuthorizationResponse } from "./DeviceAuthResponse";
+import { TokenSet } from "../../credentials.js";
+import { DeviceInterrupt } from "../../interrupts/DeviceInterrupts.js";
+import { Store } from "../../stores/index.js";
+import { AuthContext } from "../context.js";
+import { OnAuthorizationRequest } from "../types.js";
+import { DeviceAuthorizationResponse } from "./DeviceAuthResponse.js";
 
 /**
  * The parameters for the DeviceAuthorizer.
