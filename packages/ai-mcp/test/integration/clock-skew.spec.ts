@@ -13,7 +13,10 @@ import {
 const { rig, install } = createRig();
 install({ beforeAll, afterEach, afterAll });
 
-const LEEWAY = 5;
+// The core client (@auth0/auth0-api-js 1.8.0) reuses a cached token only while it has more than 30 seconds left.
+const LEEWAY = 30;
+// The wrapper's own refusal margin (EXPIRY_BUFFER_SECONDS). Draft PR #435 raises it to 30; then this equals LEEWAY.
+const REFUSE_MARGIN = 5;
 const DAY = 86_400;
 const START = new Date("2030-01-01T00:00:00Z");
 
@@ -85,11 +88,11 @@ describe.each(WIRINGS)("expiry handling (%s wiring)", (wiring) => {
   }
 
   it("refuses a token issued one second inside the leeway and does not cache it", async () => {
-    expect(await issuedWith(LEEWAY - 1)).toEqual({ failures: 2, exchanges: 2 });
+    expect(await issuedWith(REFUSE_MARGIN - 1)).toEqual({ failures: 2, exchanges: 2 });
   });
 
   it("refuses a token issued exactly at the leeway and does not cache it", async () => {
-    expect(await issuedWith(LEEWAY)).toEqual({ failures: 2, exchanges: 2 });
+    expect(await issuedWith(REFUSE_MARGIN)).toEqual({ failures: 2, exchanges: 2 });
   });
 
   it("refuses a token issued already expired", async () => {
