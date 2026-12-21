@@ -175,7 +175,13 @@ export function createMcpClient(options: McpClientOptions): McpClient {
   };
   // Caches client credentials and Token Vault tokens in the same store. It needs the client id
   // in every key, which a supplied `apiClient` does not reveal, so that case caches nothing.
-  const tokenCache = createTokenCache({ store: tokenStore, tenant: options.domain, clientId: options.clientId });
+  const tokenCache = createTokenCache({
+    store: tokenStore,
+    tenant: options.domain,
+    clientId: options.clientId,
+    clientCredentials: options.cacheClientCredentials,
+    connection: options.cacheConnectionTokens,
+  });
   // Maps each handle this client issued to the token the core client verified. Without a
   // store the core client only compares token strings and never re-verifies, so a handle
   // this client did not issue must never reach it. The core claims object is stored as

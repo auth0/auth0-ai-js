@@ -46,7 +46,7 @@ For several instances that must share tokens, implement the interface on top of 
 | `getClientCredentialsToken` | tenant, client id, requested audience, normalized scopes | Yes | `a0.mcp.m2m.v1.` |
 | `getTokenForConnection` | tenant, client id, the caller's issuer, client, subject, organization and session, connection, login hint | No | `a0.mcp.tv.v1.` |
 
-Caching is automatic whenever `tokenStore` is set. There is no extra option. The three kinds share one store and never share a key.
+Caching is automatic whenever `tokenStore` is set. The three kinds share one store and never share a key. To keep a kind out of the store, set `cacheClientCredentials: false` (this server's own token) or `cacheConnectionTokens: false` (your users' provider tokens) on `createMcpClient`. Both default to `true`, and On Behalf Of caching is always governed by `tokenStore` alone. A switched-off kind makes a tenant request on every call, and its concurrent calls do not share a request.
 
 **Client credentials.** The credentials belong to this server, so one entry serves every caller and the key holds no caller identity. A request without `scope` and a request with one are different entries, and so are different audiences. A `scope` that is empty or only whitespace is never cached: the core client rejects it, as it does without a store. A grant that is narrower than the request is refused as before and is never stored. A stored entry that does not cover the request counts as a miss.
 
@@ -54,9 +54,9 @@ Caching is automatic whenever `tokenStore` is set. There is no extra option. The
 
 **Exact keys only.** `scopeMatching` and the scope index apply to On Behalf Of tokens. Client credentials and Token Vault entries are always found by their exact key, also in `'non_strict'` mode.
 
-**Freshness.** An entry written by this package is only stored after the token passed the expiry check, so a missing, invalid or near-expiry `expiresAt` is never stored. An entry within five seconds of its expiry counts as a miss. A store that throws on read is a miss, and an entry that does not have the expected shape is a miss too. A store that throws on write is ignored: the call still returns its token and the client writes one `console.warn` line with fixed text.
+**Freshness.** An entry written by this package is only stored after the token passed the expiry check, so a missing, invalid or near-expiry `expiresAt` is never stored. An entry within five seconds of its expiry counts as a miss. A store that throws on read, or does not answer within one second, is a miss, and an entry that does not have the expected shape is a miss too. The package does not wait for a write: it starts it and returns the token, so a slow or unreachable store never delays a call or holds a shared request. A write that fails is ignored, and the client writes one `console.warn` line with fixed text for a failed read or write. Because the write is not awaited, a call that follows immediately may miss until the store has stored the entry.
 
-**Caller expiry on a Token Vault hit.** A stored provider token is served without asking Auth0, so Auth0 does not check the caller's own token. The package does it: a caller whose token has expired, or expires within five seconds, gets `UnauthenticatedError`, whether the call would have hit the store or joined another caller's request.
+**Caller expiry on a Token Vault hit.** A stored provider token is served without asking Auth0, so Auth0 does not check the caller's own token. The package does it: a caller whose token has expired, or expires within five seconds, gets `UnauthenticatedError` when the call hits the store or joins another caller's request. A call that finds nothing cached and starts its own request is judged by Auth0, as it is without a store.
 
 **Concurrent calls.** Identical concurrent calls of each kind share one request, as they do for On Behalf Of. A failure reaches every waiter and is not remembered.
 
@@ -64,7 +64,7 @@ Caching is automatic whenever `tokenStore` is set. There is no extra option. The
 
 > **Protect the store.** Token Vault entries are your users' access tokens at third-party providers, such as Google or Slack. Client credentials entries are this server's own token, valid for every caller. Wrap any store that is shared or persistent with [`createEncryptedTokenStore`](#encrypted-store), and keep its secret in a secret manager. The in-process `MemoryIndexedTokenStore` does not leave the process.
 >
-> **Revocation window for Token Vault.** A cached provider token stays usable until its own expiry, whatever happens to the user's linked account, session or consent at Auth0 in the meantime. Only the caller's own token expiry is checked on a hit. If that matters to you, keep the provider's token lifetime short or do not set a store.
+> **Revocation window for Token Vault.** A cached provider token stays usable until its own expiry, whatever happens to the user's linked account, session or consent at Auth0 in the meantime. Only the caller's own token expiry is checked on a hit. This holds even after the user unlinks the account or revokes consent, and the lifetime of a provider token is usually set by the provider, not by you. If that is not acceptable, set `cacheConnectionTokens: false`. The package has no option that caps the cache lifetime below the token's own expiry.
 >
 > **Capacity.** All three kinds share one store. With `MemoryIndexedTokenStore`, an entry of one kind can evict an entry of another when `maxEntries` is reached, which costs an extra request and nothing else. Size `maxEntries` for the sum of your callers, connections and audiences.
 

@@ -55,6 +55,8 @@ For the tenant setup, follow the Auth0 guides:
 
 With a `tokenStore` configured, the package caches connection tokens. The entry is keyed by the caller (issuer, client, subject, organization and session), the connection and the login hint, so one user never receives the token of another. A call without `loginHint`, with an empty one and with a value are separate entries. Without a store, or with your own `apiClient`, each call performs an exchange.
 
+Without `sid` or `jti` in the caller's access token, which is the default Auth0 access token profile, the session part of the key is a digest of that token. Every new inbound token then gets its own entry, so the hit rate is low and the store holds more entries. The client's own `audience` is not part of the key, so two MCP servers that share a store and a client id share the entries of the same user and connection. To keep these tokens out of the store, set `cacheConnectionTokens: false`.
+
 Two things to plan for:
 
 - The entries are your users' tokens at the provider. Wrap a shared store with `createEncryptedTokenStore`.

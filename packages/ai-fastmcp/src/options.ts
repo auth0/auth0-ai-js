@@ -85,6 +85,8 @@ const CLIENT_OPTION_NAMES = [
   "clientId",
   "clientSecret",
   "tokenStore",
+  "cacheClientCredentials",
+  "cacheConnectionTokens",
   "scopeMatching",
   "organizationPolicy",
   "organizationId",

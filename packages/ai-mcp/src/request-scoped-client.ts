@@ -360,7 +360,8 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
     // settles, so a failure is retried by the next call.
     const shared = await cache.clientCredentialsFlights.run(key, async () => {
       const issued = await issueClientCredentials(options);
-      if (covers(options.scope, issued.grantedScopes)) await cache.write(key, issued);
+      // Not awaited: the shared request must settle whether or not the store answers.
+      if (covers(options.scope, issued.grantedScopes)) cache.write(key, issued);
       return issued;
     });
     // Each caller gets its own copy.
@@ -384,12 +385,16 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
    * Rejects a caller whose own token is expired or within {@link EXPIRY_BUFFER_SECONDS} of
    * expiry. A stored connection token is served without asking the tenant, so this is the
    * only check that the caller still holds a valid token. It also covers a caller that joins
-   * another caller's request of the same session. Both the principal's expiry and the `exp`
+   * another caller's request of the same session. It does not run when nothing is cached and
+   * nobody else is requesting, so a call that has to go to the tenant is judged by Auth0, as it
+   * is without a store. Both the principal's expiry and the `exp`
    * claim count, whichever is earlier.
    */
   const assertCallerNotExpired = (): void => {
     const exp = (verified.claims as Record<string, unknown>)['exp'];
     const expiries = [principal.expiresAt, ...(typeof exp === 'number' ? [exp] : [])];
+    // `buildPrincipal` already sets `expiresAt` to `exp`, so the two agree. Both are read as a
+    // defensive check against a principal and claims that ever diverge.
     const earliest = Math.min(...expiries);
     if (!Number.isFinite(earliest) || earliest <= Math.floor(Date.now() / 1000) + EXPIRY_BUFFER_SECONDS) {
       throw new UnauthenticatedError('Access token has expired.');
@@ -410,7 +415,6 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
   ): Promise<ConnectionTokenResult> => {
     const key = await cache.connectionKey(verified, options.connection, options.loginHint);
     if (key === undefined) return issueConnectionToken(options);
-    assertCallerNotExpired();
 
     const fromRequest = (token: {
       accessToken: string;
@@ -421,15 +425,21 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
       scope: token.scope,
       expiresAt: token.expiresAt,
       connection: options.connection,
-      ...(options.loginHint !== undefined && { loginHint: options.loginHint }),
+      loginHint: options.loginHint,
     });
 
     const hit = await cache.read(key);
-    if (hit !== undefined) return fromRequest(hit);
+    if (hit !== undefined) {
+      assertCallerNotExpired();
+      return fromRequest(hit);
+    }
 
+    // Joining another caller's request hands this caller a token it did not ask Auth0 for.
+    if (cache.connectionFlights.has(key)) assertCallerNotExpired();
     const shared = await cache.connectionFlights.run(key, async () => {
       const issued = await issueConnectionToken(options);
-      await cache.write(key, {
+      // Not awaited: the shared request must settle whether or not the store answers.
+      cache.write(key, {
         accessToken: issued.accessToken,
         expiresAt: issued.expiresAt,
         ...(issued.scope !== undefined && { scope: issued.scope }),
@@ -461,7 +471,9 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
 
     getClientCredentialsToken: async (options: ClientCredentialsOptions): Promise<ClientCredentialsTokenResult> => {
       const result = await guarded(() =>
-        tokenCache === undefined ? issueClientCredentials(options) : cachedClientCredentials(tokenCache, options)
+        tokenCache?.clientCredentials !== true
+          ? issueClientCredentials(options)
+          : cachedClientCredentials(tokenCache, options)
       );
       // Thrown outside `guarded`: this error is already sanitized and must keep its own cause.
       assertServerGrantCovers(options.scope, result.grantedScopes);
@@ -470,7 +482,7 @@ export function createRequestScopedClient(init: RequestScopedClientInit): Reques
 
     getTokenForConnection: (options: TokenForConnectionOptions) =>
       guarded(() =>
-        tokenCache === undefined ? issueConnectionToken(options) : cachedConnectionToken(tokenCache, options)
+        tokenCache?.connection !== true ? issueConnectionToken(options) : cachedConnectionToken(tokenCache, options)
       ),
 
     getPrincipal(): Principal {

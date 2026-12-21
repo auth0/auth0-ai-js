@@ -120,7 +120,7 @@ export type ConnectionTokenResult = Awaited<ReturnType<ApiClient['getAccessToken
  * code never receives one it cannot use. All three token methods are cached through the
  * `tokenStore` option, and without a store each call makes one token request. Client
  * credentials and connection tokens are not cached when the client was built with your own
- * `apiClient`. The cache is automatic: there is no per-call option.
+ * `apiClient`. The cache is automatic for both, and each can be switched off for the whole client with `cacheClientCredentials` and `cacheConnectionTokens`: there is no per-call option.
  */
 export interface RequestScopedMcpClient {
   /** Exchanges the caller's token for a token to a downstream API. */
@@ -154,7 +154,8 @@ export interface McpClientOptions {
   /**
    * Cache for On Behalf Of, client credentials and Token Vault tokens. Omit it to request a
    * token on every call. The two last kinds are cached automatically whenever a store is set,
-   * under their own key prefixes, and not when you pass your own `apiClient`. Token Vault
+   * under their own key prefixes, unless you turn a kind off with `cacheClientCredentials` or
+   * `cacheConnectionTokens`, and not when you pass your own `apiClient`. Token Vault
    * entries are your users' provider tokens and client credentials entries are this server's
    * own token, so wrap a shared store with `createEncryptedTokenStore`. Must be an
    * {@link IndexedTokenStore} when `scopeMatching` is `'non_strict'`: `createMcpClient`
@@ -163,6 +164,18 @@ export interface McpClientOptions {
    * core client then throws on the first token request.
    */
   tokenStore?: TokenStore | IndexedTokenStore;
+  /**
+   * Whether client credentials tokens are cached in `tokenStore`. Set it to `false` to keep
+   * this server's own token out of the store. Has no effect without a `tokenStore`.
+   * @defaultValue `true`
+   */
+  cacheClientCredentials?: boolean;
+  /**
+   * Whether Token Vault (connection) tokens are cached in `tokenStore`. Set it to `false` to
+   * keep your users' provider tokens out of the store. Has no effect without a `tokenStore`.
+   * @defaultValue `true`
+   */
+  cacheConnectionTokens?: boolean;
   /**
    * How a cached token is matched against a request. `'non_strict'` needs an
    * indexed `tokenStore`; see {@link McpClientOptions.tokenStore}.

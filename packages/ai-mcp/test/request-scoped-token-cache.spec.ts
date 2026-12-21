@@ -339,6 +339,8 @@ describe.each(KINDS)('token cache: $name tokens', (kind) => {
     const scoped = await scopedFor(makeClient({ tokenStore: createEncryptedTokenStore(inner, { secret: SECRET }) }));
 
     const first = await kind.call(scoped);
+    // The write is not awaited by the call, and the encrypted store writes asynchronously.
+    await vi.waitFor(() => expect(inner.keys(kind.prefix)).toHaveLength(1));
     const second = await kind.call(scoped);
 
     expect(endpoint.requests).toHaveLength(1);
@@ -906,7 +908,12 @@ describe('token cache: connection tokens, caller expiry from either source', () 
     layout: 'strict',
   };
 
-  function stubbed(options: { principalExpiresIn: number; claims: Record<string, unknown>; store?: RecordingStore }) {
+  function stubbed(options: {
+    principalExpiresIn: number;
+    claims: Record<string, unknown>;
+    store?: RecordingStore;
+    tokenCache?: ReturnType<typeof createTokenCache>;
+  }) {
     const now = Math.floor(Date.now() / 1000);
     const state = { requests: 0 };
     const apiClient = {
@@ -936,7 +943,8 @@ describe('token cache: connection tokens, caller expiry from either source', () 
       verified,
       exchanges: new SingleFlight(),
       exchangeIdentity: IDENTITY,
-      tokenCache: createTokenCache({ store, tenant: 'tenant.example.com', clientId: 'mcp-client' }),
+      tokenCache:
+        options.tokenCache ?? createTokenCache({ store, tenant: 'tenant.example.com', clientId: 'mcp-client' }),
     });
     return { scoped, state, store };
   }
@@ -992,10 +1000,10 @@ describe('token cache: connection tokens, caller expiry from either source', () 
       store,
     });
 
-    const settled = await Promise.allSettled([
-      leader.scoped.getTokenForConnection({ connection: 'github' }),
-      waiter.scoped.getTokenForConnection({ connection: 'github' }),
-    ]);
+    const first = leader.scoped.getTokenForConnection({ connection: 'github' });
+    // Let the leader reach the tenant before the waiter arrives, so the waiter can only join.
+    await vi.waitFor(() => expect(leader.state.requests).toBe(1));
+    const settled = await Promise.allSettled([first, waiter.scoped.getTokenForConnection({ connection: 'github' })]);
 
     expect(settled[0]!.status).toBe('fulfilled');
     expect(settled[1]!.status).toBe('rejected');
@@ -1039,6 +1047,69 @@ describe('token cache: connection tokens, caller expiry from either source', () 
     await scoped.getTokenForConnection({ connection: 'github' });
 
     expect(state.requests).toBe(1);
+  });
+
+  it('refuses a caller that joins a request of the same session while its own token is about to expire', async () => {
+    const store = new RecordingStore();
+    const tokenCache = createTokenCache({ store, tenant: 'tenant.example.com', clientId: 'mcp-client' });
+    const leader = stubbed({
+      principalExpiresIn: 3600,
+      claims: { sid: 's1', exp: Math.floor(Date.now() / 1000) + 3600 },
+      store,
+      tokenCache,
+    });
+    const waiter = stubbed({
+      principalExpiresIn: 3,
+      claims: { sid: 's1', exp: Math.floor(Date.now() / 1000) + 3 },
+      store,
+      tokenCache,
+    });
+
+    const settled = await Promise.allSettled([
+      leader.scoped.getTokenForConnection({ connection: 'github' }),
+      waiter.scoped.getTokenForConnection({ connection: 'github' }),
+    ]);
+
+    expect(settled[0]!.status).toBe('fulfilled');
+    expect(settled[1]!.status).toBe('rejected');
+    expect((settled[1] as PromiseRejectedResult).reason).toBeInstanceOf(UnauthenticatedError);
+    expect(leader.state.requests + waiter.state.requests).toBe(1);
+  });
+
+  it('lets a valid caller join a request of the same session: one tenant request, both get the token', async () => {
+    const store = new RecordingStore();
+    const tokenCache = createTokenCache({ store, tenant: 'tenant.example.com', clientId: 'mcp-client' });
+    const claims = { sid: 's1', exp: Math.floor(Date.now() / 1000) + 3600 };
+    const leader = stubbed({ principalExpiresIn: 3600, claims, store, tokenCache });
+    const joiner = stubbed({ principalExpiresIn: 3600, claims, store, tokenCache });
+
+    const pending = leader.scoped.getTokenForConnection({ connection: 'github' });
+    await vi.waitFor(() => expect(leader.state.requests).toBe(1));
+    const [first, second] = await Promise.all([pending, joiner.scoped.getTokenForConnection({ connection: 'github' })]);
+
+    expect(leader.state.requests + joiner.state.requests).toBe(1);
+    expect(first.accessToken).toBe('t1');
+    expect(second.accessToken).toBe('t1');
+  });
+
+  it('does not judge a near-expiry caller locally when nothing is cached and nobody else is requesting', async () => {
+    const near = stubbed({ principalExpiresIn: 3, claims: { exp: Math.floor(Date.now() / 1000) + 3 } });
+
+    await expect(near.scoped.getTokenForConnection({ connection: 'github' })).resolves.toMatchObject({
+      accessToken: 't1',
+    });
+
+    expect(near.state.requests).toBe(1);
+  });
+
+  it('returns the same shape on a hit as on a fresh exchange when no loginHint is given', async () => {
+    const { scoped } = stubbed({ principalExpiresIn: 3600, claims: { exp: Math.floor(Date.now() / 1000) + 3600 } });
+
+    const fresh = await scoped.getTokenForConnection({ connection: 'github' });
+    const hit = await scoped.getTokenForConnection({ connection: 'github' });
+
+    expect(Object.keys(hit).sort()).toEqual(['accessToken', 'connection', 'expiresAt', 'loginHint', 'scope']);
+    expect(hit).toStrictEqual(fresh);
   });
 });
 
@@ -1183,5 +1254,138 @@ describe('token cache keys', () => {
     const three = await cache.connectionKey(verified(), 'abc', undefined);
     const four = await cache.connectionKey(verified(), 'abc', '');
     expect(new Set([one, two, three, four]).size).toBe(4);
+  });
+});
+
+/** A store whose operations never settle, like an unreachable backend without a client timeout. */
+class HangingStore implements TokenStore {
+  gets = 0;
+  sets = 0;
+  constructor(private readonly hang: { get?: boolean; set?: boolean }) {}
+  get(): Promise<CachedToken | undefined> {
+    this.gets++;
+    return this.hang.get === true ? new Promise(() => {}) : Promise.resolve(undefined);
+  }
+  set(): Promise<void> {
+    this.sets++;
+    return this.hang.set === true ? new Promise(() => {}) : Promise.resolve();
+  }
+  async delete(): Promise<void> {}
+}
+
+describe.each(KINDS)('token cache: $name tokens, a store that hangs', (kind) => {
+  let unhandled: unknown[];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  beforeEach(() => {
+    unhandled = [];
+    process.on('unhandledRejection', onUnhandled);
+  });
+  afterEach(() => {
+    process.off('unhandledRejection', onUnhandled);
+  });
+
+  it('returns the token when a write never settles, for every call, and keeps the shared request free', async () => {
+    const endpoint = useEndpoint(kind.endpoint, { delayMs: 20 });
+    const store = new HangingStore({ set: true });
+    const scoped = await scopedFor(makeClient({ tokenStore: store }));
+
+    const concurrent = await Promise.race([
+      Promise.all([kind.call(scoped), kind.call(scoped)]),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ]);
+    const later = await Promise.race([
+      kind.call(scoped),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ]);
+
+    expect(concurrent).not.toBe('hung');
+    expect(later).not.toBe('hung');
+    expect(endpoint.requests).toHaveLength(2);
+    expect(store.sets).toBeGreaterThanOrEqual(2);
+    expect(unhandled).toEqual([]);
+  });
+
+  it('ignores a write that rejects later or throws, reports it once and surfaces no rejection', async () => {
+    useEndpoint(kind.endpoint);
+    const rejecting: TokenStore = {
+      get: async () => undefined,
+      set: () => new Promise((_, reject) => setTimeout(() => reject(new Error('late STORE-SECRET')), 10)),
+      delete: async () => {},
+    };
+    const scoped = await scopedFor(makeClient({ tokenStore: rejecting }));
+
+    await kind.call(scoped);
+    await kind.call(scoped);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(logged()).not.toContain('STORE-SECRET');
+    expect(unhandled).toEqual([]);
+  });
+
+  it('treats a read that never settles as a miss after the timeout, and says so once', async () => {
+    const endpoint = useEndpoint(kind.endpoint);
+    const store = new HangingStore({ get: true });
+    const scoped = await scopedFor(makeClient({ tokenStore: store }));
+
+    const first = await kind.call(scoped);
+    const second = await kind.call(scoped);
+
+    expect(first.accessToken).toMatch(/^(?:cc|conn)-1$/);
+    expect(second.accessToken).toMatch(/^(?:cc|conn)-2$/);
+    expect(endpoint.requests).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
+  }, 15_000);
+});
+
+describe('token cache: switching a kind off', () => {
+  it('does not touch the store for client credentials with cacheClientCredentials: false, and still caches connection tokens', async () => {
+    const cc = useEndpoint('client_credentials');
+    const tv = useEndpoint('connection');
+    const store = new RecordingStore();
+    const scoped = await scopedFor(makeClient({ tokenStore: store, cacheClientCredentials: false }));
+
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
+    await scoped.getTokenForConnection({ connection: 'github' });
+    await scoped.getTokenForConnection({ connection: 'github' });
+
+    expect(cc.requests).toHaveLength(2);
+    expect(tv.requests).toHaveLength(1);
+    expect(store.keys(M2M_PREFIX)).toHaveLength(0);
+    expect(store.keys(TV_PREFIX)).toHaveLength(1);
+  });
+
+  it('does not touch the store for Token Vault with cacheConnectionTokens: false, and still caches client credentials', async () => {
+    const cc = useEndpoint('client_credentials');
+    const tv = useEndpoint('connection');
+    const store = new RecordingStore();
+    const scoped = await scopedFor(makeClient({ tokenStore: store, cacheConnectionTokens: false }));
+
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
+    await scoped.getTokenForConnection({ connection: 'github' });
+    await scoped.getTokenForConnection({ connection: 'github' });
+
+    expect(cc.requests).toHaveLength(1);
+    expect(tv.requests).toHaveLength(2);
+    expect(store.keys(TV_PREFIX)).toHaveLength(0);
+    expect(store.keys(M2M_PREFIX)).toHaveLength(1);
+  });
+
+  it('caches neither kind when both are off, and never reads the store for them', async () => {
+    useEndpoint('client_credentials');
+    useEndpoint('connection');
+    const store = new RecordingStore();
+    const scoped = await scopedFor(
+      makeClient({ tokenStore: store, cacheClientCredentials: false, cacheConnectionTokens: false })
+    );
+
+    await scoped.getClientCredentialsToken({ audience: DOWNSTREAM, scope: 'a' });
+    await scoped.getTokenForConnection({ connection: 'github' });
+
+    expect(store.gets).toBe(0);
+    expect(store.sets).toBe(0);
   });
 });

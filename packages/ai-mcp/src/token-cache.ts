@@ -23,6 +23,12 @@ import type { ClientCredentialsTokenResult, ConnectionTokenResult } from './type
  */
 export const EXPIRY_BUFFER_SECONDS = 5;
 
+/**
+ * Milliseconds a store read may take before it counts as a miss. A store that never answers
+ * must not hold a tool call, so the read is abandoned and the token is requested instead.
+ */
+export const STORE_READ_TIMEOUT_MS = 1000;
+
 /** Key namespaces. Never `a0.obo.`, which belongs to the core client. */
 const CLIENT_CREDENTIALS_PREFIX = 'a0.mcp.m2m.v1';
 const CONNECTION_PREFIX = 'a0.mcp.tv.v1';
@@ -35,6 +41,8 @@ const CONNECTION_PREFIX = 'a0.mcp.tv.v1';
 export const KEYED_CLAIMS = ['iss', 'client_id', 'azp', 'sub', 'org_id', 'sid', 'jti'] as const;
 
 const ABSENT_FIELD = '-';
+
+const TIMED_OUT = Symbol('timed out');
 
 /** `len:value`, or `-` for an absent value, so an absent field differs from an empty one and no two field lists encode alike. */
 function encodeField(value: string | undefined): string {
@@ -125,6 +133,10 @@ function copyUsable(entry: unknown): CachedToken | undefined {
 
 /** What one McpClient holds to cache the two token operations the core client does not cache. */
 export interface TokenCache {
+  /** Whether client credentials tokens are cached. When `false`, no key is built, read or written for them. */
+  readonly clientCredentials: boolean;
+  /** Whether Token Vault tokens are cached. When `false`, no key is built, read or written for them. */
+  readonly connection: boolean;
   /** Concurrent identical client credentials requests share one grant. */
   readonly clientCredentialsFlights: SingleFlight<ClientCredentialsTokenResult>;
   /** Concurrent identical Token Vault requests share one exchange. */
@@ -141,17 +153,23 @@ export interface TokenCache {
    */
   connectionKey(verified: VerifiedToken, connection: unknown, loginHint: unknown): Promise<string | undefined>;
   /**
-   * A copy of the usable, unexpired entry under `key`, or `undefined`. A store that throws, an
-   * entry of the wrong shape and an entry within {@link EXPIRY_BUFFER_SECONDS} of expiry all
-   * read as a miss.
+   * A copy of the usable, unexpired entry under `key`, or `undefined`. A store that throws or
+   * does not answer within {@link STORE_READ_TIMEOUT_MS}, an entry of the wrong shape and an
+   * entry within {@link EXPIRY_BUFFER_SECONDS} of expiry all read as a miss.
    */
   read(key: string): Promise<CachedToken | undefined>;
-  /** Stores a copy of `token` under `key`. A store that throws is ignored. */
-  write(key: string, token: CachedToken): Promise<void>;
+  /**
+   * Starts storing a copy of `token` under `key` and returns at once, without waiting for the
+   * store. A store that throws, rejects or never settles has no effect on the caller.
+   */
+  write(key: string, token: CachedToken): void;
 }
 
 /**
  * Creates the cache for one McpClient, or `undefined` when there is nothing to cache with.
+ *
+ * `clientCredentials` and `connection` switch each of the two kinds off; both default to `true`.
+ * With both off there is nothing to cache and the result is `undefined`.
  *
  * Returns `undefined` without a `tokenStore`, and without a `clientId`. The `clientId` is part
  * of every key, and it is unknown when the caller supplies a pre-built `apiClient`, so such a
@@ -162,9 +180,14 @@ export function createTokenCache(options: {
   store: TokenStore | undefined;
   tenant: string;
   clientId: string | undefined;
+  clientCredentials?: boolean | undefined;
+  connection?: boolean | undefined;
 }): TokenCache | undefined {
   const { store, clientId } = options;
   if (store === undefined || !isNonEmptyString(clientId) || !isNonEmptyString(options.tenant)) return undefined;
+  const clientCredentials = options.clientCredentials !== false;
+  const connection = options.connection !== false;
+  if (!clientCredentials && !connection) return undefined;
   const tenant = tenantOrigin(options.tenant);
 
   /** Each kind of store failure is reported once per client, with fixed text. */
@@ -174,12 +197,14 @@ export function createTokenCache(options: {
     reported.add(kind);
     warn(
       kind === 'read'
-        ? 'The token store failed on a read for a client credentials or connection token. The read is treated as a cache miss. Further failures like this are not logged again by this client.'
+        ? 'The token store failed or timed out on a read for a client credentials or connection token. The read is treated as a cache miss. Further failures like this are not logged again by this client.'
         : 'The token store failed on a write for a client credentials or connection token. The token is still returned and is not cached. Further failures like this are not logged again by this client.'
     );
   };
 
   return {
+    clientCredentials,
+    connection,
     clientCredentialsFlights: new SingleFlight<ClientCredentialsTokenResult>(),
     connectionFlights: new SingleFlight<ConnectionTokenResult>(),
 
@@ -196,6 +221,9 @@ export function createTokenCache(options: {
       return `${CLIENT_CREDENTIALS_PREFIX}.${await sha256Base64Url(fields)}`;
     },
 
+    // The client's `audience` is deliberately not part of the key. The entry is the user's token
+    // at the provider for one connection, so two MCP servers that share a store and a client id
+    // share it, which is the same user and the same connection. Do not add it by accident.
     async connectionKey(verified, connection, loginHint) {
       if (!isNonEmptyString(connection)) return undefined;
       if (loginHint !== undefined && typeof loginHint !== 'string') return undefined;
@@ -219,11 +247,26 @@ export function createTokenCache(options: {
 
     async read(key) {
       let entry: unknown;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        entry = await store.get(key);
+        const pending = Promise.resolve(store.get(key));
+        // A late rejection of an abandoned read must not surface as unhandled.
+        pending.catch(() => undefined);
+        const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), STORE_READ_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        const outcome = await Promise.race([pending, timeout]);
+        if (outcome === TIMED_OUT) {
+          report('read');
+          return undefined;
+        }
+        entry = outcome;
       } catch {
         report('read');
         return undefined;
+      } finally {
+        clearTimeout(timer);
       }
       let usable: CachedToken | undefined;
       try {
@@ -236,15 +279,18 @@ export function createTokenCache(options: {
       return usable.expiresAt > Math.floor(Date.now() / 1000) + EXPIRY_BUFFER_SECONDS ? usable : undefined;
     },
 
-    async write(key, token) {
+    write(key, token) {
       try {
-        await store.set(key, {
+        const pending = store.set(key, {
           accessToken: token.accessToken,
           expiresAt: token.expiresAt,
           ...(token.scope !== undefined && { scope: token.scope }),
           ...(token.tokenType !== undefined && { tokenType: token.tokenType }),
           grantedScopes: [...token.grantedScopes],
         });
+        // Not awaited: a store that never settles must not hold the caller. A failure is
+        // reported once and otherwise ignored.
+        Promise.resolve(pending).catch(() => report('write'));
       } catch {
         report('write');
       }
