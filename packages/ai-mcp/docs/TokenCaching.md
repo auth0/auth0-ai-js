@@ -54,7 +54,7 @@ Caching is automatic whenever `tokenStore` is set. The three kinds share one sto
 
 **Exact keys only.** `scopeMatching` and the scope index apply to On Behalf Of tokens. Client credentials and Token Vault entries are always found by their exact key, also in `'non_strict'` mode.
 
-**Freshness.** An entry written by this package is only stored after the token passed the expiry check, so a missing, invalid or near-expiry `expiresAt` is never stored. An entry within five seconds of its expiry counts as a miss. A store that throws on read, or does not answer within one second, is a miss, and an entry that does not have the expected shape is a miss too. The package does not wait for a write: it starts it and returns the token, so a slow or unreachable store never delays a call or holds a shared request. A write that fails is ignored, and the client writes one `console.warn` line with fixed text for a failed read or write. Because the write is not awaited, a call that follows immediately may miss until the store has stored the entry.
+**Freshness.** An entry written by this package is only stored after the token passed the expiry check, so a missing, invalid or near-expiry `expiresAt` is never stored. A client credentials or Token Vault entry within 30 seconds of its expiry counts as a miss. A store that throws on read, or does not answer within one second, is a miss, and an entry that does not have the expected shape is a miss too. The package does not wait for a write: it starts it and returns the token, so a slow or unreachable store never delays a call or holds a shared request. A write that fails is ignored, and the client writes one `console.warn` line with fixed text for a failed read or write. Because the write is not awaited, a call that follows immediately may miss until the store has stored the entry.
 
 **Caller expiry on a Token Vault hit.** A stored provider token is served without asking Auth0, so Auth0 does not check the caller's own token. The package does it: a caller whose token has expired, or expires within five seconds, gets `UnauthenticatedError` when the call hits the store or joins another caller's request. A call that finds nothing cached and starts its own request is judged by Auth0, as it is without a store.
 
@@ -118,7 +118,7 @@ The index is a hint kept next to the data, not an authority. The package conside
 ## What a hit looks like
 
 - For On Behalf Of, both modes cache a token under the scopes Auth0 granted it, including a token whose grant came back narrower than the request. The caller that asked for more still gets `DownscopedTokenError`. See [On Behalf Of](./OnBehalfOf.md#narrowed-grants). A narrowed client credentials grant is not stored.
-- A token within five seconds of its expiry counts as a miss.
+- A client credentials or Token Vault token within 30 seconds of its expiry counts as a miss.
 - Store failures never fail a tool call. A read that throws counts as a miss, and the package ignores a write that throws, so the freshly issued token is still returned. A store outage costs extra requests. The encrypted store reports such failures once, as described below.
 - The package never deletes entries. Your store must expire them, using each value's `expiresAt`. For an index, expire the whole index key and push its expiry out to the latest member's `expiresAt` on every add.
 
